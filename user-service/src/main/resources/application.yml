@@ -1,7 +1,13 @@
 spring:
   application:
     name: user-service
+  cloud:
+    nacos:
+      discovery:
+        # 注册中心地址可由环境变量覆盖，便于不同环境使用各自的 Nacos。
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        namespace: ${NACOS_NAMESPACE:}
 
 server:
   port: 8081
-

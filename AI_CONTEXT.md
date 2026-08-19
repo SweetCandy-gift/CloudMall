@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.1 项目骨架阶段
-- **当前状态：** 已具备可编译、可测试的 Maven 多模块结构，尚未实现业务能力和微服务基础设施集成。
+- **当前版本：** v0.2 Nacos 服务注册发现阶段
+- **当前状态：** 已具备 Maven 多模块骨架；用户、商品和订单服务启动后会自动注册到 Nacos，尚未实现服务调用和业务能力。
 
 ## 一、项目目标
 
@@ -27,11 +27,13 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - Java 17
 - Spring Boot 3（当前使用 3.3.5）
 - Spring Cloud（当前使用 2023.0.3）
+- Spring Cloud Alibaba（当前使用 2023.0.3.4）
+- Nacos Discovery
 - Maven 3，多模块工程
 
 父工程坐标为：`com.cloudmall:cloud-mall:1.0.0-SNAPSHOT`。
 
-根目录 `pom.xml` 统一管理 Java 版本、Spring Boot BOM、Spring Cloud BOM 和 Maven 插件版本。`.mvn/maven.config` 将 Maven 本地依赖缓存放在项目的 `.mvn/repository` 中，以适配当前开发环境；该缓存目录已加入 `.gitignore`。
+根目录 `pom.xml` 统一管理 Java 版本、Spring Boot BOM、Spring Cloud BOM、Spring Cloud Alibaba BOM 和 Maven 插件版本。`.mvn/maven.config` 将 Maven 本地依赖缓存放在项目的 `.mvn/repository` 中，以适配当前开发环境；该缓存目录已加入 `.gitignore`。
 
 ## 三、当前模块
 
@@ -47,7 +49,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `user-service`
 
-当前是独立启动的 Spring Boot Web 应用，默认端口为 `8081`。
+当前是独立启动的 Spring Boot Web 应用，默认端口为 `8081`，启动后以 `user-service` 注册到 Nacos。
 
 未来职责：
 
@@ -57,7 +59,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `product-service`
 
-当前是独立启动的 Spring Boot Web 应用，默认端口为 `8082`。
+当前是独立启动的 Spring Boot Web 应用，默认端口为 `8082`，启动后以 `product-service` 注册到 Nacos。
 
 未来职责：
 
@@ -67,7 +69,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `order-service`
 
-当前是独立启动的 Spring Boot Web 应用，默认端口为 `8083`。
+当前是独立启动的 Spring Boot Web 应用，默认端口为 `8083`，启动后以 `order-service` 注册到 Nacos。
 
 未来职责：
 
@@ -85,7 +87,9 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - 存放各服务共同遵守的基础约定。
 - 不存放用户、商品或订单的具体业务实现，防止共享模块演变为新的单体应用。
 
-## 四、当前已完成（v0.1）
+## 四、当前已完成
+
+### v0.1：项目骨架
 
 - Maven 父工程和统一依赖版本管理。
 - `cloud-gateway`、`user-service`、`product-service`、`order-service`、`cloud-common` 模块拆分。
@@ -94,18 +98,30 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - 四个可启动服务的最小 Spring 上下文测试。
 - `README.md`、`AI_CONTEXT.md` 和 `.gitignore`。
 
+### v0.2：Nacos 服务注册发现
+
+- 父工程引入 Spring Cloud Alibaba 统一依赖管理。
+- `user-service`、`product-service`、`order-service` 引入 Nacos Discovery。
+- 三个业务服务启用服务注册发现，启动后自动注册到 Nacos。
+- 支持通过 `NACOS_SERVER_ADDR`、`NACOS_GROUP`、`NACOS_NAMESPACE` 环境变量覆盖默认注册配置。
+- 测试环境关闭实际注册，并验证各服务名称及默认 Nacos 地址配置。
+- 服务发现基础能力已就绪，但当前没有任何跨服务调用。
+
+> 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
+
 验证命令：
 
 ```bash
 mvn test
 ```
 
-最近一次 v0.1 骨架验证结果：Maven Reactor 六个模块全部成功，四个测试通过，失败和错误均为 0。
+最近一次 v0.2 验证结果：Maven Reactor 六个模块全部成功，四个测试通过，失败和错误均为 0（2026-08-20）。
 
 ## 五、当前未实现
 
-- Nacos 服务注册与发现，以及 Nacos 配置中心。
+- Nacos 配置中心（当前只使用 Discovery，不包含 Config）。
 - Gateway 路由配置。
+- Feign 或其他远程服务调用。
 - 数据库、数据源、表结构和 ORM。
 - Redis 缓存。
 - 消息队列（MQ）。
@@ -115,12 +131,12 @@ mvn test
 
 ## 六、后续路线
 
-### v0.2：Nacos
+### v0.2：Nacos（已完成）
 
-- 引入与当前 Spring Boot、Spring Cloud 版本兼容的 Spring Cloud Alibaba 依赖管理。
-- 接入 Nacos 服务注册与发现。
-- 明确本地 Nacos 地址、命名空间和环境配置方式。
-- 验证四个服务能够注册并被发现。
+- 已引入 Spring Cloud Alibaba 依赖管理。
+- 已为三个业务服务接入 Nacos 服务注册与发现。
+- 已支持通过环境变量配置 Nacos 地址、分组和命名空间。
+- `cloud-gateway` 将在 v0.3 配置路由时再接入所需的服务发现能力。
 
 ### v0.3：Gateway
 
@@ -153,4 +169,3 @@ mvn test
 3. 一次只完成用户明确指定的版本阶段，不提前扩展后续功能。
 4. 新增基础设施前先确认版本兼容性，并由父工程统一管理版本。
 5. 完成开发后更新本文档中的当前版本、已完成内容、未实现内容和验证结果。
-
