@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.6 商品服务业务化阶段
-- **当前状态：** Nacos、Gateway 和 OpenFeign 链路保持可用；用户服务和商品服务分别管理独立 MySQL 数据库，商品服务已实现新增、详情与列表查询。
+- **当前版本：** v0.7 订单服务业务化阶段
+- **当前状态：** 用户、商品和订单服务分别管理独立 MySQL 数据库；订单服务通过 OpenFeign 查询用户与商品，并保存订单及商品快照。
 
 ## 一、项目目标
 
@@ -126,7 +126,30 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `order-service`
 
-当前是独立启动的 Spring Boot Web 应用，默认端口为 `8083`，启动后以 `order-service` 注册到 Nacos。已启用 OpenFeign，并通过 `UserClient` 按服务名调用 `user-service`。`GET /remote/users/{id}` 仅用于验证远程调用链路，不是订单业务。
+当前是独立启动的 Spring Boot Web 应用，默认端口为 `8083`，启动后以 `order-service` 注册到 Nacos。该服务独占 `cloudmall_order` MySQL 数据库，使用 MyBatis-Plus 管理 `orders` 表。
+
+当前接口：
+
+- `POST /orders`：接收用户 ID、商品 ID 和数量；通过 `UserClient`、`ProductClient` 获取用户和商品，计算总金额并保存订单。
+- `GET /orders/{id}`：从订单库查询订单详情；不存在时返回 404。
+- `GET /remote/users/{id}`：保留 v0.4 的 Feign 通信演示入口，不属于订单业务。
+
+当前分层：
+
+- `dto/OrderCreateDTO`：创建订单请求及校验规则。
+- `entity/Order`：订单持久化实体。
+- `mapper/OrderMapper`：MyBatis-Plus `BaseMapper`。
+- `service/OrderService`、`service/impl/OrderServiceImpl`：远程业务编排、金额计算、创建和查询。
+- `client/UserClient`、`client/ProductClient`：分别调用用户服务与商品服务。
+- `client/dto/ProductDTO`：订单服务所需的商品远程传输结构。
+- `web/OrderController`、`web/OrderExceptionHandler`：HTTP 接口与异常响应。
+- `vo/OrderVO`：订单响应模型。
+
+订单创建时保存商品名称、单价和总金额快照，历史订单查询不依赖商品服务的当前数据。建表脚本位于 `order-service/src/main/resources/db/schema.sql`，数据源可通过 `ORDER_MYSQL_URL`、`ORDER_MYSQL_USERNAME`、`ORDER_MYSQL_PASSWORD` 配置。
+
+> 中文注释：订单服务需要调用其他微服务，因为用户与商品数据由各自服务拥有；通过 API 协作可以避免订单服务跨库读取并依赖其他领域的表结构。
+
+> 中文注释：当前不实现库存扣减。跨服务扣减必须完整处理并发、幂等、超卖、失败补偿和分布式一致性；v0.7 只保存订单与商品快照，不修改商品库存。
 
 未来职责：
 
@@ -202,6 +225,17 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - 实现 `POST /products` 新增商品，包含价格、库存、分类、状态等参数校验。
 - 新增 Service、Controller 与上下文测试；测试使用 H2，不要求真实 MySQL 在线。
 
+### v0.7：订单服务业务化
+
+- `order-service` 引入 MyBatis-Plus、MySQL Driver、Lombok 和参数校验，保留已有 OpenFeign 能力。
+- 新增独立 `cloudmall_order` 数据库与 `orders` 表脚本，订单号具有唯一索引。
+- 建立 Entity、Mapper、Service、Controller、DTO、VO、Client 分层结构。
+- 新增 `ProductClient`，与 `UserClient` 一起通过 Nacos 服务发现调用商品、用户服务。
+- 实现 `POST /orders`：远程获取用户及商品信息、计算总金额、保存商品快照和订单。
+- 实现 `GET /orders/{id}` 订单查询及订单不存在响应。
+- 明确不执行库存扣减，不调用任何商品写接口。
+- 新增 Service、Controller 与双 Feign 客户端装配测试；测试使用 H2 和 Mock 客户端。
+
 > 中文注释：Feign 将远程 HTTP 调用声明为 Java 接口，统一请求映射和 DTO 解析；配合 Nacos 与 LoadBalancer 后，调用方只关心稳定的服务名和契约，不需要管理动态实例地址。
 
 > 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
@@ -212,7 +246,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 mvn test
 ```
 
-最近一次 v0.6 验证结果：Maven Reactor 六个模块全部成功，共二十一个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册，用户服务和商品服务上下文使用测试范围的 H2 内存数据源，因此不要求本机 Nacos 或 MySQL 在线。
+最近一次 v0.7 验证结果：Maven Reactor 六个模块全部成功，共二十九个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册，三个业务服务上下文使用测试范围的 H2 内存数据源，Feign 业务调用使用 Mock 客户端，因此不要求本机 Nacos 或 MySQL 在线。
 
 ## 五、当前未实现
 
@@ -222,7 +256,7 @@ mvn test
 - 登录与 JWT 认证。
 - 秒杀业务。
 - Elasticsearch 商品搜索。
-- 订单业务。
+- 库存扣减与库存预占。
 - 支付业务。
 - 自动化数据库迁移工具（当前建表脚本需手动执行）。
 
@@ -262,11 +296,11 @@ mvn test
 - 已实现商品详情、列表查询和新增商品接口。
 - 当前库存仅作为商品字段，缓存、搜索、秒杀和库存扣减仍留待后续阶段。
 
-### v0.7：订单服务
+### v0.7：订单服务（已完成）
 
-- 设计订单领域模型、状态和接口契约。
-- 实现创建与查询订单的最小业务闭环。
-- 明确跨服务调用边界，再评估是否引入 MQ 处理异步事件。
+- 已接入独立 MySQL 订单库、MyBatis-Plus、MySQL Driver 和 Lombok。
+- 已实现订单创建、订单查询及用户/商品 Feign 业务调用。
+- 当前只创建状态为 0 的订单，库存、支付和更完整的状态流转留待后续阶段。
 
 ## 新会话接手约定
 

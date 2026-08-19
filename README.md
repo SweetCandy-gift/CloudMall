@@ -1,6 +1,6 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.6，已接入 Nacos、Gateway、OpenFeign，并完成用户服务与商品服务的 MySQL 持久化及基础业务。
+CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.7，已完成用户、商品和订单三个业务服务的基础持久化，并由订单服务通过 OpenFeign 编排用户与商品查询。
 
 ## 为什么拆分微服务
 
@@ -23,7 +23,7 @@ Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应�
 | `cloud-gateway` | API 统一入口，通过 Nacos 发现并路由业务服务 | 8080 |
 | `user-service` | 使用 MyBatis-Plus 管理独立用户库，提供用户注册与查询 | 8081 |
 | `product-service` | 使用 MyBatis-Plus 管理独立商品库，提供商品新增与查询 | 8082 |
-| `order-service` | 通过 OpenFeign 调用用户服务，启动后注册到 Nacos | 8083 |
+| `order-service` | 管理独立订单库，通过 OpenFeign 调用用户和商品服务 | 8083 |
 | `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
 
 ## Nacos 服务注册
@@ -54,7 +54,7 @@ mvn -pl user-service spring-boot:run
 | --- | --- | --- |
 | `/api/user/**` | `user-service` | `/api/user/profile` → `/profile` |
 | `/api/product/**` | `product-service` | `/api/product/products/list` → `/products/list` |
-| `/api/order/**` | `order-service` | `/api/order/detail` → `/detail` |
+| `/api/order/**` | `order-service` | `/api/order/orders/1` → `/orders/1` |
 
 启动网关：
 
@@ -62,11 +62,11 @@ mvn -pl user-service spring-boot:run
 mvn -pl cloud-gateway spring-boot:run
 ```
 
-用户与商品服务已提供基础业务接口，订单业务仍未实现。
+用户、商品和订单服务均已提供当前阶段的基础业务接口。
 
 ## OpenFeign 服务间调用
 
-微服务之间通常需要通过 HTTP 协作。OpenFeign 用声明式 Java 接口描述远程契约，减少重复的请求构造、地址拼接和响应解析代码。`UserClient` 只声明服务名 `user-service`，没有固定 URL；OpenFeign 通过 Spring Cloud LoadBalancer 从 Nacos 获取可用用户服务实例。
+微服务之间通常需要通过 HTTP 协作。OpenFeign 用声明式 Java 接口描述远程契约，减少重复的请求构造、地址拼接和响应解析代码。`UserClient` 和 `ProductClient` 只声明服务名，没有固定 URL；OpenFeign 通过 Spring Cloud LoadBalancer 从 Nacos 获取可用服务实例。
 
 用户查询响应继续提供 `displayName`（值与 `nickname` 相同），因此 v0.4 的 Feign 通信契约保持兼容：
 
@@ -160,14 +160,51 @@ curl -X POST http://localhost:8082/products \
 
 本阶段的 `stock` 只是商品基础字段，不包含并发库存扣减、秒杀或订单占库逻辑。
 
+## 订单服务与 MySQL
+
+v0.7 在 `order-service` 中建立 `Entity → Mapper → Service → Controller` 分层，使用 DTO 接收创建参数、VO 输出订单详情，并通过 `UserClient`、`ProductClient` 编排远程查询。
+
+订单服务必须调用其他微服务，因为用户和商品数据分别由用户服务与商品服务拥有。订单服务不能跨库读取它们的表：创建订单时先查询用户，再查询商品名称与价格，并将商品快照保存到自己的 `cloudmall_order` 数据库。之后查询历史订单不依赖商品当前名称或价格。
+
+先在 MySQL 8 中执行订单建表脚本：
+
+```bash
+mysql -u root -p < order-service/src/main/resources/db/schema.sql
+```
+
+订单服务数据源支持环境变量：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ORDER_MYSQL_URL` | `jdbc:mysql://127.0.0.1:3306/cloudmall_order?...` | 订单库 JDBC 地址 |
+| `ORDER_MYSQL_USERNAME` | `root` | MySQL 用户名 |
+| `ORDER_MYSQL_PASSWORD` | `root` | MySQL 密码 |
+
+订单接口：
+
+| 方法与路径 | 说明 | 成功状态 |
+| --- | --- | --- |
+| `POST /orders` | 调用用户和商品服务后创建订单 | 201 |
+| `GET /orders/{id}` | 从订单库查询订单详情 | 200 |
+
+创建订单示例：
+
+```bash
+curl -X POST http://localhost:8083/orders \
+  -H "Content-Type: application/json" \
+  -d '{"userId":3,"productId":7,"quantity":2}'
+```
+
+真实运行创建接口时，Nacos、用户服务、商品服务、三个独立 MySQL 数据库及订单服务都需要可用。当前不会扣减商品库存：跨服务库存扣减需要完整处理并发、幂等、超卖、失败补偿和分布式一致性，本阶段仅保存订单及商品快照。
+
 ## 构建与测试
 
 ```bash
 mvn test
 ```
 
-测试会关闭实际 Nacos 注册，并为用户服务和商品服务上下文使用测试范围的 H2 内存数据源，因此执行 `mvn test` 时不要求 Nacos Server 或 MySQL 在线。正常启动服务时会连接各自配置的 MySQL 并注册到 Nacos。
+测试会关闭实际 Nacos 注册，并为用户、商品和订单服务上下文使用测试范围的 H2 内存数据源；Feign 业务测试使用 Mock 客户端，因此执行 `mvn test` 时不要求 Nacos Server 或 MySQL 在线。正常启动服务时会连接各自配置的 MySQL 并注册到 Nacos。
 
 ## 当前阶段边界
 
-当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信、用户注册与查询，以及商品新增、详情和列表查询。暂未实现登录 JWT、Nacos 配置中心、Redis、消息队列、秒杀、Elasticsearch 搜索、订单业务和支付业务。
+当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信、用户注册与查询、商品新增与查询，以及订单创建与查询。暂未实现登录 JWT、Nacos 配置中心、Redis、消息队列、库存扣减、秒杀、Elasticsearch 搜索和支付业务。

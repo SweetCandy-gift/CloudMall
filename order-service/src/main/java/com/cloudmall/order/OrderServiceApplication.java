@@ -6,6 +6,7 @@ import org.springframework.cloud.client.discovery.EnableDiscoveryClient;
 import org.springframework.cloud.openfeign.EnableFeignClients;
 
 import com.cloudmall.order.client.UserClient;
+import com.cloudmall.order.client.ProductClient;
 
 /**
  * 订单服务启动入口。
@@ -18,7 +19,7 @@ import com.cloudmall.order.client.UserClient;
  */
 @SpringBootApplication
 @EnableDiscoveryClient
-@EnableFeignClients(clients = UserClient.class)
+@EnableFeignClients(clients = {UserClient.class, ProductClient.class})
 public class OrderServiceApplication {
 
     public static void main(String[] args) {

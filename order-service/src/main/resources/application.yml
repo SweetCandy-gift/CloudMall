@@ -1,6 +1,12 @@
 spring:
   application:
     name: order-service
+  datasource:
+    # 订单服务独占订单库，只保存订单及必要快照，不直接读写用户库和商品库。
+    url: ${ORDER_MYSQL_URL:jdbc:mysql://127.0.0.1:3306/cloudmall_order?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${ORDER_MYSQL_USERNAME:root}
+    password: ${ORDER_MYSQL_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
   cloud:
     nacos:
       discovery:
@@ -8,6 +14,10 @@ spring:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
         namespace: ${NACOS_NAMESPACE:}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
 
 server:
   port: 8083
