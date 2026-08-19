@@ -1,7 +1,34 @@
 spring:
   application:
     name: cloud-gateway
+  cloud:
+    nacos:
+      discovery:
+        # 网关通过注册中心按服务名发现实例，不依赖会动态变化的固定 IP。
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        namespace: ${NACOS_NAMESPACE:}
+    gateway:
+      routes:
+        - id: user-service-route
+          uri: lb://user-service
+          predicates:
+            - Path=/api/user/**
+          filters:
+            # 去掉 /api/user，使下游服务只处理自己的业务路径。
+            - StripPrefix=2
+        - id: product-service-route
+          uri: lb://product-service
+          predicates:
+            - Path=/api/product/**
+          filters:
+            - StripPrefix=2
+        - id: order-service-route
+          uri: lb://order-service
+          predicates:
+            - Path=/api/order/**
+          filters:
+            - StripPrefix=2
 
 server:
   port: 8080
-

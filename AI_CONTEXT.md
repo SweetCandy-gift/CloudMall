@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.2 Nacos 服务注册发现阶段
-- **当前状态：** 已具备 Maven 多模块骨架；用户、商品和订单服务启动后会自动注册到 Nacos，尚未实现服务调用和业务能力。
+- **当前版本：** v0.3 Gateway 网关阶段
+- **当前状态：** 网关和三个业务服务会自动注册到 Nacos；Gateway 已能按路径通过服务名发现并转发业务服务，尚未实现业务接口和服务间调用。
 
 ## 一、项目目标
 
@@ -39,13 +39,23 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `cloud-gateway`
 
-当前是独立启动的 Spring Cloud Gateway 应用，默认端口为 `8080`。
+当前是独立启动的 Spring Cloud Gateway 应用，默认端口为 `8080`，启动后以 `cloud-gateway` 注册到 Nacos。
+
+已配置路由：
+
+- `/api/user/**` → `lb://user-service`
+- `/api/product/**` → `lb://product-service`
+- `/api/order/**` → `lb://order-service`
+
+三条路由均使用 `StripPrefix=2`，例如 `/api/user/profile` 转发给用户服务时路径为 `/profile`。`lb://` 目标通过 Nacos Discovery 获取实例，再由 Spring Cloud LoadBalancer 选择实例。
 
 未来职责：
 
 - 作为系统统一访问入口。
 - 根据请求路径将流量转发到各业务服务。
 - 后续承载统一认证、跨域、限流、日志追踪等网关层能力。
+
+> 中文注释：Gateway 为多个微服务提供统一 API 入口，并理解服务发现、路由和应用层过滤器。Nginx 是独立的通用反向代理，更侧重静态资源、TLS 和高性能流量转发；二者可以分层配合，而不是互相替代。
 
 ### `user-service`
 
@@ -107,6 +117,14 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - 测试环境关闭实际注册，并验证各服务名称及默认 Nacos 地址配置。
 - 服务发现基础能力已就绪，但当前没有任何跨服务调用。
 
+### v0.3：Gateway 网关
+
+- `cloud-gateway` 接入 Nacos Discovery，并注册为 `cloud-gateway`。
+- 引入 Spring Cloud LoadBalancer，通过 `lb://服务名` 解析 Nacos 中的可用实例。
+- 配置用户、商品和订单三条路径路由，并移除公共 API 前缀后转发。
+- 添加路由定义与 Nacos Discovery 属性测试，测试期间关闭实际注册网络动作。
+- Gateway 网关和服务发现路由基础能力已完成。
+
 > 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
 
 验证命令：
@@ -115,12 +133,11 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 mvn test
 ```
 
-最近一次 v0.2 验证结果：Maven Reactor 六个模块全部成功，四个测试通过，失败和错误均为 0（2026-08-20）。
+最近一次 v0.3 验证结果：Maven Reactor 六个模块全部成功，四个测试通过，失败和错误均为 0（2026-08-20）。
 
 ## 五、当前未实现
 
 - Nacos 配置中心（当前只使用 Discovery，不包含 Config）。
-- Gateway 路由配置。
 - Feign 或其他远程服务调用。
 - 数据库、数据源、表结构和 ORM。
 - Redis 缓存。
@@ -136,13 +153,14 @@ mvn test
 - 已引入 Spring Cloud Alibaba 依赖管理。
 - 已为三个业务服务接入 Nacos 服务注册与发现。
 - 已支持通过环境变量配置 Nacos 地址、分组和命名空间。
-- `cloud-gateway` 将在 v0.3 配置路由时再接入所需的服务发现能力。
+- `cloud-gateway` 已在 v0.3 接入服务发现能力。
 
-### v0.3：Gateway
+### v0.3：Gateway（已完成）
 
-- 配置 Gateway 基于服务名的路由规则。
-- 验证用户、商品和订单服务可以通过网关访问。
-- 保持路由配置最小化，认证、限流等高级能力另行规划。
+- 已配置 Gateway 基于服务名的三条路由规则。
+- 已验证路由定义、路径匹配、前缀移除和 Nacos 配置加载。
+- 下游业务接口尚未实现，因此未进行真实业务请求验证。
+- 认证、限流等高级能力仍保留到后续阶段。
 
 ### v0.4：用户服务
 
