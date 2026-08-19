@@ -1,6 +1,6 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.3，已接入 Nacos 服务注册发现和 Spring Cloud Gateway 服务发现路由。
+CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.4，已接入 Nacos、Gateway 和 OpenFeign 服务间通信。
 
 ## 为什么拆分微服务
 
@@ -21,10 +21,10 @@ Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应�
 | 模块 | 说明 | 默认端口 |
 | --- | --- | --- |
 | `cloud-gateway` | API 统一入口，通过 Nacos 发现并路由业务服务 | 8080 |
-| `user-service` | 用户领域服务骨架，启动后注册到 Nacos | 8081 |
+| `user-service` | 提供演示用户查询接口，启动后注册到 Nacos | 8081 |
 | `product-service` | 商品领域服务骨架，启动后注册到 Nacos | 8082 |
-| `order-service` | 订单领域服务骨架，启动后注册到 Nacos | 8083 |
-| `cloud-common` | 跨模块共享的基础类型和工具 | 不启动 |
+| `order-service` | 通过 OpenFeign 调用用户服务，启动后注册到 Nacos | 8083 |
+| `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
 
 ## Nacos 服务注册
 
@@ -62,7 +62,28 @@ mvn -pl user-service spring-boot:run
 mvn -pl cloud-gateway spring-boot:run
 ```
 
-当前下游服务尚未实现业务接口，因此路由配置和服务发现可以正常加载，但示例请求暂时没有对应的业务响应。
+商品与订单业务接口仍未实现；当前仅有用户查询和 Feign 通信演示接口。
+
+## OpenFeign 服务间调用
+
+微服务之间通常需要通过 HTTP 协作。OpenFeign 用声明式 Java 接口描述远程契约，减少重复的请求构造、地址拼接和响应解析代码。`UserClient` 只声明服务名 `user-service`，没有固定 URL；OpenFeign 通过 Spring Cloud LoadBalancer 从 Nacos 获取可用用户服务实例。
+
+v0.4 提供以下最小通信链路：
+
+| 入口 | 说明 |
+| --- | --- |
+| `GET user-service:8081/users/{id}` | 返回无数据库的演示用户 DTO |
+| `GET order-service:8083/remote/users/{id}` | 订单服务通过 `UserClient` 调用用户服务 |
+| `GET localhost:8080/api/user/users/{id}` | 通过 Gateway 直接访问用户查询接口 |
+| `GET localhost:8080/api/order/remote/users/{id}` | 通过 Gateway 触发订单服务的 Feign 调用链路 |
+
+例如，在 Nacos、用户服务、订单服务和网关均启动后访问：
+
+```bash
+curl http://localhost:8080/api/order/remote/users/1
+```
+
+返回的 `UserDTO` 包含 `id`、`username` 和 `displayName`。当前数据是根据 ID 生成的演示数据，不涉及数据库或真实用户业务。
 
 ## 构建与测试
 
@@ -74,4 +95,4 @@ mvn test
 
 ## 当前阶段边界
 
-当前已实现 Nacos 服务注册发现和 Gateway 服务发现路由。暂未实现 Nacos 配置中心、Feign 远程调用、Redis、消息队列、业务接口和数据库持久化，这些能力将在后续版本按计划逐步加入。
+当前已实现 Nacos 服务注册发现、Gateway 服务发现路由和 OpenFeign 服务间通信。暂未实现 Nacos 配置中心、Redis、消息队列、数据库持久化、订单业务和支付业务。
