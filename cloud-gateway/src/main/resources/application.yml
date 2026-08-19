@@ -30,5 +30,12 @@ spring:
           filters:
             - StripPrefix=2
 
+security:
+  jwt:
+    # Gateway 与用户服务共享签名配置，验证成功后才向下游写入 X-User-Id。
+    secret: ${JWT_SECRET_BASE64:Y2xvdWRtYWxsLWRlbW8tand0LXNlY3JldC1rZXktMjAyNg==}
+    issuer: ${JWT_ISSUER:cloud-mall}
+    expiration: ${JWT_EXPIRATION:2h}
+
 server:
   port: 8080

@@ -1,7 +1,9 @@
 package com.cloudmall.user.web;
 
+import com.cloudmall.user.dto.UserLoginDTO;
 import com.cloudmall.user.dto.UserRegisterDTO;
 import com.cloudmall.user.service.UserService;
+import com.cloudmall.user.vo.LoginVO;
 import com.cloudmall.user.vo.UserVO;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,6 +60,19 @@ class UserControllerTests {
                                 """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void shouldLoginAndReturnToken() throws Exception {
+        when(userService.login(any(UserLoginDTO.class))).thenReturn(new LoginVO("signed-jwt"));
+
+        mockMvc.perform(post("/users/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"username":"alice","password":"password123"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").value("signed-jwt"));
     }
 
     @Test

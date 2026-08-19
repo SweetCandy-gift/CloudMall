@@ -1,7 +1,9 @@
 package com.cloudmall.user.web;
 
+import com.cloudmall.user.dto.UserLoginDTO;
 import com.cloudmall.user.dto.UserRegisterDTO;
 import com.cloudmall.user.service.UserService;
+import com.cloudmall.user.vo.LoginVO;
 import com.cloudmall.user.vo.UserVO;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -30,6 +32,11 @@ public class UserController {
     @ResponseStatus(HttpStatus.CREATED)
     public UserVO register(@Valid @RequestBody UserRegisterDTO registerDTO) {
         return userService.register(registerDTO);
+    }
+
+    @PostMapping("/login")
+    public LoginVO login(@Valid @RequestBody UserLoginDTO loginDTO) {
+        return userService.login(loginDTO);
     }
 
     @GetMapping("/{id}")

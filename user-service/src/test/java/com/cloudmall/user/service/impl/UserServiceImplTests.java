@@ -1,11 +1,14 @@
 package com.cloudmall.user.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.cloudmall.common.security.JwtTokenCodec;
+import com.cloudmall.user.dto.UserLoginDTO;
 import com.cloudmall.user.dto.UserRegisterDTO;
 import com.cloudmall.user.entity.SysUser;
 import com.cloudmall.user.exception.UserBusinessException;
 import com.cloudmall.user.mapper.UserMapper;
 import com.cloudmall.user.vo.UserVO;
+import com.cloudmall.user.vo.LoginVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,6 +32,8 @@ class UserServiceImplTests {
 
     @Mock
     private UserMapper userMapper;
+    @Mock
+    private JwtTokenCodec jwtTokenCodec;
 
     private PasswordEncoder passwordEncoder;
     private UserServiceImpl userService;
@@ -36,7 +41,7 @@ class UserServiceImplTests {
     @BeforeEach
     void setUp() {
         passwordEncoder = new BCryptPasswordEncoder(4);
-        userService = new UserServiceImpl(userMapper, passwordEncoder);
+        userService = new UserServiceImpl(userMapper, passwordEncoder, jwtTokenCodec);
     }
 
     @Test
@@ -71,6 +76,39 @@ class UserServiceImplTests {
         assertEquals(HttpStatus.CONFLICT, exception.getStatus());
         assertEquals("用户名已存在", exception.getMessage());
         verify(userMapper, never()).insert(org.mockito.ArgumentMatchers.<SysUser>any());
+    }
+
+    @Test
+    void shouldLoginWithBCryptPasswordAndReturnToken() {
+        SysUser user = new SysUser();
+        user.setId(7L);
+        user.setUsername("alice");
+        user.setPassword(passwordEncoder.encode("password123"));
+        when(userMapper.selectOne(org.mockito.ArgumentMatchers.<Wrapper<SysUser>>any()))
+                .thenReturn(user);
+        when(jwtTokenCodec.generate(7L)).thenReturn("signed-jwt");
+
+        LoginVO result = userService.login(new UserLoginDTO(" alice ", "password123"));
+
+        assertEquals("signed-jwt", result.token());
+        verify(jwtTokenCodec).generate(7L);
+    }
+
+    @Test
+    void shouldRejectWrongLoginPassword() {
+        SysUser user = new SysUser();
+        user.setId(7L);
+        user.setUsername("alice");
+        user.setPassword(passwordEncoder.encode("password123"));
+        when(userMapper.selectOne(org.mockito.ArgumentMatchers.<Wrapper<SysUser>>any()))
+                .thenReturn(user);
+
+        UserBusinessException exception = assertThrows(UserBusinessException.class,
+                () -> userService.login(new UserLoginDTO("alice", "wrong-password")));
+
+        assertEquals(HttpStatus.UNAUTHORIZED, exception.getStatus());
+        assertEquals("用户名或密码错误", exception.getMessage());
+        verify(jwtTokenCodec, never()).generate(org.mockito.ArgumentMatchers.anyLong());
     }
 
     @Test

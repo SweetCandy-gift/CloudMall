@@ -13,5 +13,11 @@
     <artifactId>cloud-common</artifactId>
     <name>cloud-common</name>
     <description>CloudMall 通用基础库</description>
-</project>
 
+    <dependencies>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+        </dependency>
+    </dependencies>
+</project>

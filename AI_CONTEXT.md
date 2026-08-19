@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.9 RabbitMQ 订单异步消息阶段
-- **当前状态：** 商品详情采用 Redis 缓存；订单服务通过 OpenFeign 同步查询用户与商品，订单事务提交后通过 RabbitMQ 发布并消费订单创建消息。
+- **当前版本：** v0.10 JWT 登录与 Gateway 鉴权阶段
+- **当前状态：** 用户服务使用 BCrypt 校验登录密码并签发 JWT；Gateway 统一验证外部请求，将 JWT 中的 `userId` 通过 `X-User-Id` 传给下游服务。
 
 ## 一、项目目标
 
@@ -37,6 +37,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - Spring Security Crypto（BCrypt）
 - Spring Data Redis（Lettuce 客户端）
 - Spring AMQP / RabbitMQ
+- JJWT 0.13.0（HS256）
 - Maven 3，多模块工程
 
 父工程坐标为：`com.cloudmall:cloud-mall:1.0.0-SNAPSHOT`。
@@ -57,6 +58,10 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 三条路由均使用 `StripPrefix=2`，例如 `/api/user/profile` 转发给用户服务时路径为 `/profile`。`lb://` 目标通过 Nacos Discovery 获取实例，再由 Spring Cloud LoadBalancer 选择实例。
 
+`JwtAuthenticationFilter` 是全局过滤器。`/api/user/users/login` 与 `/api/user/users/register` 允许匿名访问，其他请求必须使用 `Authorization: Bearer <token>`。过滤器先移除客户端传入的 `X-User-Id`，验证 JWT 签名、issuer 和过期时间，成功后解析 `userId` Claim 并重新写入 `X-User-Id`；失败返回 401。
+
+> 中文注释：微服务需要统一认证，避免每个服务重复实现 Token 解析并产生不一致规则。认证放在 Gateway，是因为它是外部请求统一入口，可以在流量进入业务服务前完成身份验证和可信身份传递。
+
 未来职责：
 
 - 作为系统统一访问入口。
@@ -72,22 +77,28 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 当前接口：
 
 - `POST /users/register`：校验注册参数与用户名唯一性，使用 BCrypt 哈希密码，返回不含密码的用户 VO。
+- `POST /users/login`：按用户名查询用户，使用 BCrypt 比对密码，成功后返回 JWT。
 - `GET /users/{id}`：从数据库按主键查询用户基本信息；不存在时返回 404。
 
 当前分层：
 
 - `dto/UserRegisterDTO`：注册请求参数及 Bean Validation 规则。
+- `dto/UserLoginDTO`：登录用户名与密码参数。
 - `entity/SysUser`：仅供用户服务内部持久化使用。
 - `mapper/UserMapper`：MyBatis-Plus `BaseMapper`。
 - `service/UserService`、`service/impl/UserServiceImpl`：注册和查询业务规则。
 - `web/UserController`、`web/UserExceptionHandler`：HTTP 接口与异常响应。
 - `vo/UserVO`：对外用户基本信息，明确排除密码；`displayName` 映射昵称以兼容公共 `UserDTO`。
+- `vo/LoginVO`：只包含登录成功后的 `token`。
+- `config/JwtConfig`、`config/JwtProperties`：装配共享 JWT 编解码器并管理密钥、issuer 与有效期。
 
 用户名唯一性由业务层预检查与数据库唯一索引 `uk_sys_user_username` 共同保证。建库建表脚本位于 `user-service/src/main/resources/db/schema.sql`。数据源可通过 `MYSQL_URL`、`MYSQL_USERNAME`、`MYSQL_PASSWORD` 配置。
 
 > 中文注释：密码不能明文保存。数据库一旦泄露，明文密码会立即暴露用户凭据；BCrypt 通过随机盐和自适应计算成本生成不可逆哈希，数据库只保存哈希，接口也绝不返回密码。
 
 > 中文注释：每个微服务应独立管理自己的数据库。用户表结构和写入规则只由用户服务维护，其他服务通过 API 使用用户能力，从而避免共享表造成强耦合，并保证服务可以独立演进和发布。
+
+JWT 默认有效期 2 小时，配置项为 `JWT_SECRET_BASE64`、`JWT_ISSUER`、`JWT_EXPIRATION`。用户服务与 Gateway 必须使用相同密钥和 issuer。默认密钥仅供本地 Demo，生产环境必须替换。
 
 未来职责：
 
@@ -178,7 +189,7 @@ RabbitMQ 拓扑固定为 Direct Exchange `order.exchange`、持久化 Queue `ord
 
 ### `cloud-common`
 
-当前是普通 Java 共享库，不包含 Spring Boot 启动类，也不监听端口。已包含用户服务与调用方共同使用的 `UserDTO`。
+当前是普通 Java 共享库，不包含 Spring Boot 启动类，也不监听端口。已包含公共 `UserDTO` 和 `security/JwtTokenCodec`。JWT 编解码器统一签发、验签及 `userId` Claim 规则，供用户服务与 Gateway 共同使用。
 
 未来职责：
 
@@ -271,6 +282,15 @@ RabbitMQ 拓扑固定为 Direct Exchange `order.exchange`、持久化 Queue `ord
 - 消费者监听 `order.queue` 并打印订单创建消息消费结果。
 - 新增拓扑、生产者、消费者以及订单创建事件发布测试；测试不依赖真实 RabbitMQ。
 
+### v0.10：JWT 登录与 Gateway 鉴权
+
+- 父工程统一管理 JJWT 0.13.0，用户服务与 Gateway 引入运行时依赖。
+- `cloud-common` 新增共享 `JwtTokenCodec`，统一 HS256 签发、验签、issuer、过期时间和 `userId` Claim。
+- 用户服务新增 `POST /users/login`，查询用户并使用 BCrypt 校验密码，成功返回 JWT。
+- Gateway 新增全局 JWT 过滤器；Token 缺失或非法返回 401，合法时写入可信 `X-User-Id`。
+- 登录和注册为匿名路径；受保护请求会移除客户端伪造的身份头。
+- 新增登录 Service/Controller 测试以及 Gateway 缺失、非法、合法 Token 和匿名路径测试。
+
 > 中文注释：Feign 将远程 HTTP 调用声明为 Java 接口，统一请求映射和 DTO 解析；配合 Nacos 与 LoadBalancer 后，调用方只关心稳定的服务名和契约，不需要管理动态实例地址。
 
 > 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
@@ -281,7 +301,7 @@ RabbitMQ 拓扑固定为 Direct Exchange `order.exchange`、持久化 Queue `ord
 mvn test
 ```
 
-最近一次 v0.9 验证结果：Maven Reactor 六个模块全部成功，共三十五个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册和 RabbitMQ 监听容器，三个业务服务使用测试范围的 H2 数据源，Feign、Redis 与 RabbitMQ 测试使用 Mock 客户端，因此不要求外部基础设施在线。
+最近一次 v0.10 验证结果：Maven Reactor 六个模块全部成功，共四十二个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册和 RabbitMQ 监听容器，三个业务服务使用 H2 测试数据源，JWT 测试使用本地测试密钥，因此不要求外部基础设施在线。
 
 ## 五、当前未实现
 
@@ -289,7 +309,11 @@ mvn test
 - RabbitMQ 可靠投递、发送重试、死信队列和失败补偿。
 - 分布式事务与 Seata。
 - 分布式锁。
-- 登录与 JWT 认证。
+- OAuth2。
+- RBAC 权限模型。
+- Redis Token 状态管理。
+- 单点登录（SSO）。
+- Refresh Token。
 - 秒杀业务。
 - Elasticsearch 商品搜索。
 - 库存扣减与库存预占。
@@ -349,6 +373,11 @@ mvn test
 - 已引入 Spring AMQP，完成订单消息 Exchange、Queue 和 RoutingKey 配置。
 - 已实现事务提交后的订单创建消息生产，以及 `order.queue` 消费日志。
 - 当前只验证异步通信基础，不执行库存扣减、支付或跨资源分布式事务。
+
+### v0.10：JWT 认证（已完成）
+
+- 已实现用户登录、JWT 签发、Gateway 验签和用户身份头传递。
+- 当前是无状态单访问令牌方案，不包含 OAuth2、RBAC、Redis Token、单点登录或 Refresh Token。
 
 ## 新会话接手约定
 

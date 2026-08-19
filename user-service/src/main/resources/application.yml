@@ -19,5 +19,12 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 
+security:
+  jwt:
+    # 用户服务和 Gateway 必须使用相同 Base64 密钥；生产环境不得使用默认演示值。
+    secret: ${JWT_SECRET_BASE64:Y2xvdWRtYWxsLWRlbW8tand0LXNlY3JldC1rZXktMjAyNg==}
+    issuer: ${JWT_ISSUER:cloud-mall}
+    expiration: ${JWT_EXPIRATION:2h}
+
 server:
   port: 8081

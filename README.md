@@ -1,6 +1,6 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.9，订单创建成功后会通过 RabbitMQ 发布并消费订单创建消息，具备异步通信基础能力。
+CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.10，已实现用户 JWT 登录、Gateway 统一鉴权和用户身份头传递。
 
 ## 为什么拆分微服务
 
@@ -20,8 +20,8 @@ Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应�
 
 | 模块 | 说明 | 默认端口 |
 | --- | --- | --- |
-| `cloud-gateway` | API 统一入口，通过 Nacos 发现并路由业务服务 | 8080 |
-| `user-service` | 使用 MyBatis-Plus 管理独立用户库，提供用户注册与查询 | 8081 |
+| `cloud-gateway` | API 统一入口，完成服务路由和 JWT 统一鉴权 | 8080 |
+| `user-service` | 管理独立用户库，提供注册、登录与用户查询 | 8081 |
 | `product-service` | 管理独立商品库，并使用 Redis 缓存商品详情 | 8082 |
 | `order-service` | 管理独立订单库，通过 OpenFeign 同步查询并用 RabbitMQ 发布订单事件 | 8083 |
 | `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
@@ -63,6 +63,36 @@ mvn -pl cloud-gateway spring-boot:run
 ```
 
 用户、商品和订单服务均已提供当前阶段的基础业务接口。
+
+## JWT 登录与 Gateway 鉴权
+
+微服务需要统一认证：如果每个服务分别解析 Token，容易出现规则重复、密钥配置不一致和安全策略漂移。Gateway 是外部请求的统一入口，适合在路由前集中完成 Token 提取、签名验证和过期校验；下游服务只接收网关写入的可信用户身份，专注自己的业务逻辑。
+
+匿名路径：
+
+- `POST /api/user/users/register`
+- `POST /api/user/users/login`
+
+其他 Gateway 请求必须携带：
+
+```http
+Authorization: Bearer <token>
+```
+
+鉴权流程：
+
+1. Gateway 先删除客户端可能伪造的 `X-User-Id`。
+2. Token 缺失、格式错误、签名非法、issuer 不匹配或过期时返回 401。
+3. Token 合法时读取 `userId` Claim。
+4. Gateway 写入 `X-User-Id: {userId}`，再将请求转发给目标服务。
+
+JWT 使用 HS256 签名，默认有效期为 2 小时。用户服务与 Gateway 必须使用相同配置：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `JWT_SECRET_BASE64` | 项目演示密钥 | Base64 编码的 HMAC 密钥，生产环境必须替换 |
+| `JWT_ISSUER` | `cloud-mall` | Token 签发者 |
+| `JWT_EXPIRATION` | `2h` | Token 有效期 |
 
 ## OpenFeign 服务间调用
 
@@ -110,6 +140,7 @@ mysql -u root -p < user-service/src/main/resources/db/schema.sql
 | 方法与路径 | 说明 | 成功状态 |
 | --- | --- | --- |
 | `POST /users/register` | 检查用户名唯一性，使用 BCrypt 哈希密码后写入 `sys_user` | 201 |
+| `POST /users/login` | 查询用户、使用 BCrypt 校验密码并签发 JWT | 200 |
 | `GET /users/{id}` | 按主键查询用户基本信息 | 200 |
 
 注册示例：
@@ -121,6 +152,17 @@ curl -X POST http://localhost:8081/users/register \
 ```
 
 密码不能明文保存：数据库泄露时明文会直接暴露用户凭据。注册流程只将 BCrypt 带盐单向哈希写入 `password` 字段，响应 VO 明确排除密码。用户名唯一性由业务层预检查和 `uk_sys_user_username` 数据库唯一索引共同保证。
+
+通过 Gateway 登录并访问受保护接口：
+
+```bash
+curl -X POST http://localhost:8080/api/user/users/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"password123"}'
+
+curl http://localhost:8080/api/product/products/7 \
+  -H "Authorization: Bearer <登录返回的token>"
+```
 
 ## 商品服务与 MySQL
 
@@ -261,8 +303,8 @@ v0.9 只提供基础消息链路，不实现数据库与 RabbitMQ 的分布式�
 mvn test
 ```
 
-测试会关闭实际 Nacos 注册和 RabbitMQ 监听容器，并为用户、商品和订单服务上下文使用测试范围的 H2 内存数据源；Feign、Redis 与 RabbitMQ 测试使用 Mock 客户端，因此执行 `mvn test` 时不要求 Nacos Server、MySQL、Redis 或 RabbitMQ 在线。正常启动服务时会连接相应基础设施。
+测试会关闭实际 Nacos 注册和 RabbitMQ 监听容器，并为用户、商品和订单服务上下文使用测试范围的 H2 内存数据源；Feign、Redis 与 RabbitMQ 测试使用 Mock 客户端，JWT 测试使用本地测试密钥，因此执行 `mvn test` 时不要求外部基础设施在线。正常启动服务时会连接相应基础设施。
 
 ## 当前阶段边界
 
-当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信、用户注册与查询、商品新增与查询、商品详情 Redis 缓存、订单创建与查询，以及 RabbitMQ 订单消息生产消费。暂未实现登录 JWT、Nacos 配置中心、可靠消息补偿、分布式事务、分布式锁、库存扣减、秒杀、Elasticsearch 搜索和支付业务。
+当前已实现 Nacos 服务注册发现、Gateway 路由、OpenFeign、用户注册登录与查询、JWT 统一鉴权、商品业务与 Redis 缓存、订单业务及 RabbitMQ 消息通信。暂未实现 OAuth2、RBAC、Redis Token、单点登录、Refresh Token、可靠消息补偿、分布式事务、库存扣减、秒杀、Elasticsearch 搜索和支付业务。

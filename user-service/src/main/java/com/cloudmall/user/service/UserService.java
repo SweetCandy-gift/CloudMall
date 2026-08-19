@@ -1,6 +1,8 @@
 package com.cloudmall.user.service;
 
+import com.cloudmall.user.dto.UserLoginDTO;
 import com.cloudmall.user.dto.UserRegisterDTO;
+import com.cloudmall.user.vo.LoginVO;
 import com.cloudmall.user.vo.UserVO;
 
 /**
@@ -9,6 +11,8 @@ import com.cloudmall.user.vo.UserVO;
 public interface UserService {
 
     UserVO register(UserRegisterDTO registerDTO);
+
+    LoginVO login(UserLoginDTO loginDTO);
 
     UserVO getById(Long id);
 }
