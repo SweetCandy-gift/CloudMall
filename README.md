@@ -1,214 +1,182 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.11，已支持使用 Docker Compose 一键构建并启动网关、业务服务及全部依赖环境。
+CloudMall 是一个基于 Spring Cloud 微服务架构的商城后端系统。
 
-## 为什么拆分微服务
+项目围绕用户、商品、订单三个核心领域进行服务拆分，通过 Nacos、Spring Cloud Gateway、OpenFeign 完成服务治理与通信，结合 Redis、RabbitMQ、MySQL 构建缓存、消息和数据持久化能力，并提供 Docker Compose 容器化一键部署方案。
 
-用户、商品和订单属于不同的业务能力，它们的变化频率、资源压力和发布节奏并不相同。拆分后，每个服务可以独立开发、测试、部署和扩容，并通过网关形成统一入口；`cloud-common` 只承载真正通用的代码，避免服务之间直接依赖彼此的实现。
+> 当前版本：`v0.11` · Java 17 · Spring Boot 3 · Spring Cloud · Docker Compose
 
-## 为什么需要服务注册发现
+## 项目简介
 
-微服务实例的地址会随着部署、重启和扩容动态变化。如果由调用方维护固定 IP，配置容易过期且难以扩展。Nacos 作为服务注册中心，负责保存可用实例及其健康状态，使服务和后续网关可以通过服务名发现实例，而不必绑定具体地址。
+CloudMall 采用 Maven 多模块组织方式，展示一个商城后端从单一工程骨架演进为微服务系统的完整过程。项目强调清晰的服务边界、稳定的服务间契约和可独立部署的运行单元，适合作为微服务架构实践、技术方案验证和面试项目展示。
 
-## 为什么需要 Gateway
+项目当前具备以下工程能力：
 
-微服务拆分后，客户端不应直接维护多个服务的地址。Gateway 为系统提供统一入口，根据请求路径找到对应服务，并集中承载路由、过滤等跨服务能力，从而隔离外部协议与内部服务结构。本阶段只实现路由，不包含认证、限流等高级能力。
+- **微服务架构：** 用户、商品、订单按业务领域独立开发、部署和扩容。
+- **服务治理：** 使用 Nacos 注册服务实例，通过服务名完成动态发现。
+- **分布式组件：** 使用 Redis 缓存商品详情，使用 RabbitMQ 处理订单异步事件。
+- **统一入口：** Gateway 负责路由转发、JWT 校验和可信用户身份传递。
+- **服务通信：** 订单服务通过 OpenFeign 与 LoadBalancer 调用用户、商品服务。
+- **容器化部署：** Docker Compose 编排应用服务和全部基础设施。
 
-Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应用层，能直接使用 Nacos 服务名、Spring 配置和 Gateway 过滤器；Nginx 是独立的通用反向代理，更擅长静态资源、TLS 终止和高性能流量转发。生产环境中可以由 Nginx 处理入口流量，再将 API 请求交给 Gateway 完成微服务路由，两者不是互斥关系。
+## 核心功能
 
-## 模块
+- 微服务领域拆分与独立数据库设计
+- Nacos 服务注册与发现
+- Spring Cloud Gateway 统一 API 入口
+- OpenFeign 声明式服务调用
+- JWT 登录认证与网关统一鉴权
+- Redis Cache-Aside 商品详情缓存
+- RabbitMQ 订单创建异步消息
+- MySQL 用户、商品、订单数据持久化
+- Docker Compose 一键构建与启动
+- Maven 多模块构建及自动化测试
 
-| 模块 | 说明 | 默认端口 |
+## 技术栈
+
+| 分类 | 技术 | 用途 |
 | --- | --- | --- |
-| `cloud-gateway` | API 统一入口，完成服务路由和 JWT 统一鉴权 | 8080 |
-| `user-service` | 管理独立用户库，提供注册、登录与用户查询 | 8081 |
-| `product-service` | 管理独立商品库，并使用 Redis 缓存商品详情 | 8082 |
-| `order-service` | 管理独立订单库，通过 OpenFeign 同步查询并用 RabbitMQ 发布订单事件 | 8083 |
-| `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
+| 开发语言 | Java 17 | 服务端开发语言 |
+| 基础框架 | Spring Boot 3 | 应用构建与自动配置 |
+| 微服务框架 | Spring Cloud | 微服务基础能力与组件协作 |
+| API 网关 | Spring Cloud Gateway | 统一入口、动态路由、JWT 鉴权 |
+| 服务治理 | Nacos | 服务注册与发现 |
+| 服务调用 | OpenFeign、Spring Cloud LoadBalancer | 声明式 HTTP 调用与客户端负载均衡 |
+| 数据存储 | MySQL、MyBatis-Plus | 业务数据持久化与数据访问 |
+| 缓存 | Redis、Spring Data Redis | 商品详情 Cache-Aside 缓存 |
+| 消息队列 | RabbitMQ、Spring AMQP | 订单创建异步事件 |
+| 身份认证 | JWT、JJWT、BCrypt | 登录认证、Token 签发与校验 |
+| 工程构建 | Maven | 多模块依赖与构建管理 |
+| 容器编排 | Docker、Docker Compose | 镜像构建与一键部署 |
 
-## Docker 化部署
+## 项目架构
+
+```mermaid
+flowchart TB
+    Client[用户请求] --> Gateway[cloud-gateway<br/>统一入口 / 路由 / JWT 鉴权]
+
+    Gateway --> User[user-service<br/>用户服务]
+    Gateway --> Product[product-service<br/>商品服务]
+    Gateway --> Order[order-service<br/>订单服务]
+
+    Order -. OpenFeign .-> User
+    Order -. OpenFeign .-> Product
+
+    Gateway -. 注册与发现 .-> Nacos[(Nacos)]
+    User -. 注册与发现 .-> Nacos
+    Product -. 注册与发现 .-> Nacos
+    Order -. 注册与发现 .-> Nacos
+
+    User --> UserDB[(MySQL<br/>cloud_mall_user)]
+    Product --> ProductDB[(MySQL<br/>cloudmall_product)]
+    Order --> OrderDB[(MySQL<br/>cloudmall_order)]
+
+    Product --> Redis[(Redis<br/>商品详情缓存)]
+    Order --> RabbitMQ[(RabbitMQ<br/>订单异步消息)]
+    RabbitMQ --> OrderConsumer[订单消息消费者]
+```
+
+外部请求统一进入 Gateway，由 Gateway 根据路径匹配目标服务。业务服务不依赖固定 IP，而是通过 Nacos 中的服务名发现可用实例。用户、商品和订单分别维护独立数据库，避免跨服务共享表结构；Redis 和 RabbitMQ 分别承担读性能优化与异步解耦职责。
+
+## 模块说明
+
+| 模块 | 职责 | 默认端口 |
+| --- | --- | --- |
+| `cloud-gateway` | 系统统一入口；完成服务路由、JWT 校验和用户身份头传递 | `8080` |
+| `user-service` | 用户领域服务；提供注册、登录和用户查询，独占用户数据库 | `8081` |
+| `product-service` | 商品领域服务；提供商品新增与查询，并使用 Redis 缓存商品详情 | `8082` |
+| `order-service` | 订单领域服务；通过 OpenFeign 编排用户与商品查询，并发布订单事件 | `8083` |
+| `cloud-common` | 存放稳定的跨服务 DTO、基础类型和 JWT 公共工具，不独立运行 | — |
+
+`cloud-common` 只承载真正通用且稳定的契约，具体业务逻辑保留在所属服务中，防止共享模块演变为新的单体应用。
+
+## 快速启动
 
 ### 环境要求
 
 - Docker Engine 24+ 或 Docker Desktop 4+
-- Docker Compose v2（使用 `docker compose`）
-- 建议至少提供 4 GB 可用内存
+- Docker Compose v2
+- 建议至少 4 GB 可用内存
 - 首次启动需要联网拉取基础镜像和 Maven 依赖
 
-使用 Docker 部署时，本机不需要单独安装 Java、Maven、MySQL、Redis、RabbitMQ 或 Nacos。
+使用容器化方案时，本机无需单独安装 Java、Maven、MySQL、Redis、RabbitMQ 和 Nacos。
 
-### 启动步骤
+### 一键启动
 
-在项目根目录执行：
-
-```bash
-docker-compose up -d
-```
-
-如果本机只提供新版 Compose 子命令，等价命令为：
+克隆项目后，在项目根目录执行：
 
 ```bash
 docker compose up -d
 ```
 
-Compose 会构建四个 Spring Boot 服务镜像，启动 MySQL、Redis、RabbitMQ 和 Nacos，并在 MySQL 数据卷首次创建时自动初始化用户库、商品库和订单库。可使用以下命令查看状态与日志：
+该命令会构建并启动以下依赖和应用：
+
+1. MySQL、Redis、RabbitMQ、Nacos。
+2. `user-service`、`product-service`、`order-service`。
+3. `cloud-gateway`。
+
+MySQL 数据卷首次创建时会自动执行三个服务的建表脚本，初始化用户库、商品库和订单库。所有容器均加入 `cloudmall-network`，应用通过 `mysql`、`redis`、`rabbitmq`、`nacos` 等 Compose 服务名通信。
+
+查看运行状态与日志：
 
 ```bash
 docker compose ps
 docker compose logs -f
 ```
 
-停止环境：
+停止服务：
 
 ```bash
 docker compose down
 ```
 
-如需同时删除 MySQL、Redis 和 RabbitMQ 的持久化数据卷，可显式执行 `docker compose down -v`。
+如需同时删除 MySQL、Redis 和 RabbitMQ 持久化数据，可执行：
+
+```bash
+docker compose down -v
+```
 
 ### 服务访问地址
 
 | 服务 | 地址 | 说明 |
 | --- | --- | --- |
-| Cloud Gateway | `http://localhost:8080` | 对外 API 统一入口 |
+| Cloud Gateway | `http://localhost:8080` | 推荐的 API 统一入口 |
 | User Service | `http://localhost:8081` | 用户服务直连地址 |
 | Product Service | `http://localhost:8082` | 商品服务直连地址 |
 | Order Service | `http://localhost:8083` | 订单服务直连地址 |
 | Nacos 控制台 | `http://localhost:8848/nacos` | 服务注册与发现控制台 |
-| RabbitMQ 管理台 | `http://localhost:15672` | 用户名/密码：`cloudmall` / `cloudmall` |
-| MySQL | `localhost:3306` | 用户名/密码：`root` / `root` |
-| Redis | `localhost:6379` | 无密码 |
+| RabbitMQ 管理台 | `http://localhost:15672` | `cloudmall` / `cloudmall` |
+| MySQL | `localhost:3306` | `root` / `root` |
+| Redis | `localhost:6379` | 默认无密码 |
 
-所有容器加入 `cloudmall-network` 桥接网络。服务通过 Compose DNS 使用容器服务名通信：应用连接 `mysql`、`redis`、`rabbitmq` 和 `nacos`，Gateway 与订单服务则通过 Nacos 中注册的服务名发现业务实例，不依赖固定容器 IP。
+> Compose 中的账号和 JWT 密钥仅用于本地演示。生产环境必须通过安全配置中心或密钥管理系统替换默认凭据。
 
-## Nacos 服务注册
+## API 路由
 
-启动网关和业务服务前，需要保证 Nacos Server 可通过 `127.0.0.1:8848` 访问。网关及三个业务服务默认注册到 `DEFAULT_GROUP`，服务名分别来自各自的 `spring.application.name`。
-
-可以通过环境变量覆盖本地默认配置：
-
-| 环境变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `NACOS_SERVER_ADDR` | `127.0.0.1:8848` | Nacos Server 地址 |
-| `NACOS_GROUP` | `DEFAULT_GROUP` | 服务分组 |
-| `NACOS_NAMESPACE` | 空（public） | Nacos 命名空间 ID |
-
-例如，Nacos 启动后运行用户服务：
-
-```bash
-mvn -pl user-service spring-boot:run
-```
-
-然后可在 Nacos 控制台的服务列表中查看 `user-service`。商品和订单服务可用相同方式启动。
-
-## Gateway 路由
-
-网关使用 `lb://服务名` 从 Nacos 获取可用实例，并由 Spring Cloud LoadBalancer 选择目标。路由转发前会移除两段公共前缀，使业务服务只需处理自己的内部路径。
+Gateway 使用 `lb://服务名` 从 Nacos 获取实例，并由 Spring Cloud LoadBalancer 选择目标。转发前会移除公共路径前缀，使业务服务只处理领域内部路径。
 
 | 外部路径 | 目标服务 | 下游路径示例 |
 | --- | --- | --- |
-| `/api/user/**` | `user-service` | `/api/user/profile` → `/profile` |
+| `/api/user/**` | `user-service` | `/api/user/users/1` → `/users/1` |
 | `/api/product/**` | `product-service` | `/api/product/products/list` → `/products/list` |
 | `/api/order/**` | `order-service` | `/api/order/orders/1` → `/orders/1` |
 
-启动网关：
+Spring Cloud Gateway 工作在应用层，可直接使用 Nacos 服务名、Spring 配置和过滤器链完成微服务路由与鉴权；Nginx 更适合承担 TLS 终止、静态资源和通用反向代理。生产环境可以由 Nginx 承接入口流量，再将 API 请求转发给 Gateway，两者职责互补。
 
-```bash
-mvn -pl cloud-gateway spring-boot:run
-```
+### 主要接口
 
-用户、商品和订单服务均已提供当前阶段的基础业务接口。
-
-## JWT 登录与 Gateway 鉴权
-
-微服务需要统一认证：如果每个服务分别解析 Token，容易出现规则重复、密钥配置不一致和安全策略漂移。Gateway 是外部请求的统一入口，适合在路由前集中完成 Token 提取、签名验证和过期校验；下游服务只接收网关写入的可信用户身份，专注自己的业务逻辑。
-
-匿名路径：
-
-- `POST /api/user/users/register`
-- `POST /api/user/users/login`
-
-其他 Gateway 请求必须携带：
-
-```http
-Authorization: Bearer <token>
-```
-
-鉴权流程：
-
-1. Gateway 先删除客户端可能伪造的 `X-User-Id`。
-2. Token 缺失、格式错误、签名非法、issuer 不匹配或过期时返回 401。
-3. Token 合法时读取 `userId` Claim。
-4. Gateway 写入 `X-User-Id: {userId}`，再将请求转发给目标服务。
-
-JWT 使用 HS256 签名，默认有效期为 2 小时。用户服务与 Gateway 必须使用相同配置：
-
-| 环境变量 | 默认值 | 说明 |
+| 服务 | 方法与路径 | 说明 |
 | --- | --- | --- |
-| `JWT_SECRET_BASE64` | 项目演示密钥 | Base64 编码的 HMAC 密钥，生产环境必须替换 |
-| `JWT_ISSUER` | `cloud-mall` | Token 签发者 |
-| `JWT_EXPIRATION` | `2h` | Token 有效期 |
+| 用户 | `POST /users/register` | 注册用户并使用 BCrypt 保存密码哈希 |
+| 用户 | `POST /users/login` | 校验凭据并签发 JWT |
+| 用户 | `GET /users/{id}` | 查询用户基本信息 |
+| 商品 | `POST /products` | 新增商品 |
+| 商品 | `GET /products/{id}` | 查询商品详情并使用 Redis 缓存 |
+| 商品 | `GET /products/list` | 查询商品列表 |
+| 订单 | `POST /orders` | 查询用户和商品后创建订单 |
+| 订单 | `GET /orders/{id}` | 查询订单详情 |
 
-## OpenFeign 服务间调用
-
-微服务之间通常需要通过 HTTP 协作。OpenFeign 用声明式 Java 接口描述远程契约，减少重复的请求构造、地址拼接和响应解析代码。`UserClient` 和 `ProductClient` 只声明服务名，没有固定 URL；OpenFeign 通过 Spring Cloud LoadBalancer 从 Nacos 获取可用服务实例。
-
-用户查询响应继续提供 `displayName`（值与 `nickname` 相同），因此 v0.4 的 Feign 通信契约保持兼容：
-
-| 入口 | 说明 |
-| --- | --- |
-| `GET user-service:8081/users/{id}` | 从用户库查询用户基本信息 |
-| `GET order-service:8083/remote/users/{id}` | 订单服务通过 `UserClient` 调用用户服务 |
-| `GET localhost:8080/api/user/users/{id}` | 通过 Gateway 直接访问用户查询接口 |
-| `GET localhost:8080/api/order/remote/users/{id}` | 通过 Gateway 触发订单服务的 Feign 调用链路 |
-
-例如，在 Nacos、用户服务、订单服务和网关均启动后访问：
-
-```bash
-curl http://localhost:8080/api/order/remote/users/1
-```
-
-Feign 调用方读取的 `UserDTO` 包含 `id`、`username` 和 `displayName`；用户服务不会向调用方暴露持久化实体或密码字段。
-
-## 用户服务与 MySQL
-
-v0.5 在 `user-service` 中采用 `Entity → Mapper → Service → Controller` 分层，并使用 DTO 接收注册参数、VO 输出用户基本信息。MyBatis-Plus 负责 `sys_user` 的基础持久化操作，Lombok 用于减少实体样板代码。
-
-每个微服务独立管理自己的数据库。用户表及写入规则只属于用户服务，商品、订单等服务必须通过 API 或明确的服务契约使用用户数据，不能直接访问用户库。这样可避免共享表造成跨服务耦合，保留独立演进、发布和扩容能力。
-
-先在 MySQL 8 中执行建表脚本：
-
-```bash
-mysql -u root -p < user-service/src/main/resources/db/schema.sql
-```
-
-用户服务数据源支持环境变量：
-
-| 环境变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `MYSQL_URL` | `jdbc:mysql://127.0.0.1:3306/cloud_mall_user?...` | 用户库 JDBC 地址 |
-| `MYSQL_USERNAME` | `root` | MySQL 用户名 |
-| `MYSQL_PASSWORD` | `root` | MySQL 密码 |
-
-用户接口：
-
-| 方法与路径 | 说明 | 成功状态 |
-| --- | --- | --- |
-| `POST /users/register` | 检查用户名唯一性，使用 BCrypt 哈希密码后写入 `sys_user` | 201 |
-| `POST /users/login` | 查询用户、使用 BCrypt 校验密码并签发 JWT | 200 |
-| `GET /users/{id}` | 按主键查询用户基本信息 | 200 |
-
-注册示例：
-
-```bash
-curl -X POST http://localhost:8081/users/register \
-  -H "Content-Type: application/json" \
-  -d '{"username":"alice","password":"password123","nickname":"Alice","phone":"13800138000"}'
-```
-
-密码不能明文保存：数据库泄露时明文会直接暴露用户凭据。注册流程只将 BCrypt 带盐单向哈希写入 `password` 字段，响应 VO 明确排除密码。用户名唯一性由业务层预检查和 `uk_sys_user_username` 数据库唯一索引共同保证。
-
-通过 Gateway 登录并访问受保护接口：
+登录并访问受保护接口：
 
 ```bash
 curl -X POST http://localhost:8080/api/user/users/login \
@@ -216,130 +184,114 @@ curl -X POST http://localhost:8080/api/user/users/login \
   -d '{"username":"alice","password":"password123"}'
 
 curl http://localhost:8080/api/product/products/7 \
-  -H "Authorization: Bearer <登录返回的token>"
+  -H "Authorization: Bearer <登录返回的 token>"
 ```
 
-## 商品服务与 MySQL
+## 关键设计
 
-v0.6 在 `product-service` 中采用 `Entity → Mapper → Service → Controller` 分层，使用 DTO 校验新增参数、VO 输出商品详情。价格使用 `BigDecimal` 和 MySQL `DECIMAL(10,2)`，避免使用浮点数造成金额精度误差。
+### 服务拆分与数据隔离
 
-商品服务独立拆分，是因为商品资料、价格、上下架和库存的变化频率及访问压力与用户账户不同，可以独立开发、发布和扩容。商品数据不能与用户数据库混合，否则服务容易绕过 API 直接依赖彼此表结构，破坏领域边界和独立发布能力。
+用户、商品、订单属于不同业务领域，其变化频率、资源压力和发布节奏并不相同。CloudMall 将它们拆分为独立服务，使每个领域可以独立开发、测试、部署和扩容。
 
-先在 MySQL 8 中执行商品建表脚本：
+每个业务服务拥有自己的数据库：
 
-```bash
-mysql -u root -p < product-service/src/main/resources/db/schema.sql
-```
+- `user-service` 管理 `cloud_mall_user`，其他服务只能通过用户 API 获取数据。
+- `product-service` 管理 `cloudmall_product`，价格使用 `BigDecimal` 和 `DECIMAL` 保证金额精度。
+- `order-service` 管理 `cloudmall_order`，保存下单时的商品名称、单价和总金额快照。
 
-商品服务数据源支持环境变量：
+三个业务服务均采用 `Entity → Mapper → Service → Controller` 分层，使用 DTO 接收请求、VO 输出响应，避免将持久化实体直接暴露给外部。用户密码使用 BCrypt 带盐单向哈希保存，用户名唯一性由业务预检查和数据库唯一索引共同保证。
+
+订单服务不会跨库读取用户表或商品表。历史订单查询依赖订单快照，不受商品当前名称和价格变化影响。当前商品 `stock` 仅作为基础字段展示，订单创建不会执行库存扣减或预占。
+
+### Nacos 服务治理
+
+服务实例地址会随部署、重启和扩容变化。网关和业务服务统一注册到 Nacos 的 `DEFAULT_GROUP`，调用方通过稳定的服务名发现实例，避免维护容易失效的固定 IP。
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PRODUCT_MYSQL_URL` | `jdbc:mysql://127.0.0.1:3306/cloudmall_product?...` | 商品库 JDBC 地址 |
-| `PRODUCT_MYSQL_USERNAME` | `root` | MySQL 用户名 |
-| `PRODUCT_MYSQL_PASSWORD` | `root` | MySQL 密码 |
+| `NACOS_SERVER_ADDR` | `127.0.0.1:8848` | Nacos Server 地址 |
+| `NACOS_GROUP` | `DEFAULT_GROUP` | 服务分组 |
+| `NACOS_NAMESPACE` | 空（public） | 命名空间 ID |
 
-商品接口：
+### OpenFeign 服务调用
 
-| 方法与路径 | 说明 | 成功状态 |
+订单创建前必须同步确认用户和商品信息，因此 `order-service` 使用 `UserClient`、`ProductClient` 发起 OpenFeign 调用。客户端只声明服务名和 HTTP 契约，由 Nacos 与 LoadBalancer 提供实例发现和负载均衡，不写死下游地址。
+
+跨服务 DTO 只暴露调用方所需字段，不直接传输数据库实体或密码等敏感数据，从而降低服务间耦合。
+
+用户查询契约中的 `UserDTO` 包含 `id`、`username` 和 `displayName`，其中 `displayName` 与用户昵称保持兼容；订单服务无需了解用户持久化实体的内部结构。
+
+### JWT 认证与网关鉴权
+
+用户登录成功后由 `user-service` 使用 HS256 签发 JWT，默认有效期为 2 小时。Gateway 在路由前统一完成 Token 提取、签名校验、issuer 校验和过期检查，避免每个服务重复实现认证逻辑。
+
+匿名接口：
+
+- `POST /api/user/users/register`
+- `POST /api/user/users/login`
+
+其他 Gateway 请求必须携带 `Authorization: Bearer <token>`。鉴权成功后，Gateway 会移除客户端可能伪造的 `X-User-Id`，再根据 JWT 中的 `userId` Claim 写入可信身份头并转发到下游。
+
+| 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `GET /products/{id}` | 查询商品详情，不存在时返回 404 | 200 |
-| `GET /products/list` | 按 ID 倒序查询全部商品 | 200 |
-| `POST /products` | 校验参数并新增商品 | 201 |
+| `JWT_SECRET_BASE64` | 项目演示密钥 | Base64 编码的 HMAC 密钥，生产环境必须替换 |
+| `JWT_ISSUER` | `cloud-mall` | Token 签发者 |
+| `JWT_EXPIRATION` | `2h` | Token 有效期 |
 
-新增商品示例：
+### Redis 缓存设计
 
-```bash
-curl -X POST http://localhost:8082/products \
-  -H "Content-Type: application/json" \
-  -d '{"name":"机械键盘","description":"有线键盘","price":199.00,"stock":20,"categoryId":3,"status":1}'
-```
+商品详情采用 Cache-Aside 模式：先读取 Redis，未命中时查询 MySQL，再将成功结果以 JSON 写回缓存。Redis 只保存可过期的查询副本，MySQL 始终是最终事实来源。
 
-本阶段的 `stock` 只是商品基础字段，不包含并发库存扣减、秒杀或订单占库逻辑。
+| 项目 | 设计 |
+| --- | --- |
+| Key | `product:detail:{id}` |
+| Value | `ProductVO` JSON |
+| 默认 TTL | 10 分钟 |
+| 缓存未命中 | 查询 MySQL 并回填 Redis |
+| Redis 异常 | 记录警告并回退到 MySQL |
 
-## 商品详情 Redis 缓存
+该降级策略使 Redis 连接异常或缓存内容损坏时仍可继续提供商品查询服务。
 
-v0.8 为 `GET /products/{id}` 实现 Cache-Aside（旁路缓存）流程：先使用商品 ID 查询 Redis；命中时直接返回，未命中时查询 MySQL，并把成功结果以 JSON 写入 Redis。商品详情通常读取频率高于修改频率，缓存可以缩短热点查询响应时间并降低 MySQL 压力。
+### RabbitMQ 异步消息
 
-Redis 与 MySQL 的职责不同：Redis 保存可丢失、可过期的商品查询副本，负责加速读取；MySQL 负责持久化和事务，是商品数据的最终事实来源。Redis 不可用或缓存内容损坏时，服务会回退到 MySQL，避免缓存故障阻断正常查询。
-
-缓存设计：
+订单创建前的用户、商品校验属于必须立即得到结果的同步调用；订单保存后的扩展动作使用 RabbitMQ 异步通知，降低后续处理对订单接口响应时间的影响。
 
 | 项目 | 配置 |
 | --- | --- |
-| Key | `product:detail:{id}` |
-| Value | `ProductVO` 的 JSON |
-| 默认过期时间 | 10 分钟 |
-| 未命中 | 查询 MySQL，成功后回填 Redis |
-| Redis 异常 | 记录警告并回退到 MySQL |
+| Exchange | `order.exchange`，Direct、持久化 |
+| Queue | `order.queue`，持久化 |
+| Routing Key | `order.created` |
+| 消息格式 | JSON |
+| 消息字段 | `orderId`、`userId`、`messageType` |
+| `messageType` | `ORDER_CREATED` |
 
-Redis 连接和缓存过期时间支持环境变量：
+消息在数据库事务提交后发送，订单回滚时不会误发。本阶段提供基础异步链路，不包含可靠投递补偿、重试、死信队列或分布式事务。
+
+## 配置参考
+
+所有服务均提供适合本地运行的默认值，并支持使用环境变量覆盖。Docker Compose 已为容器网络配置对应的服务名；生产环境不应继续使用默认密码和演示密钥。
+
+### 数据源
+
+| 服务 | 地址变量 | 用户名变量 | 密码变量 | 默认数据库 |
+| --- | --- | --- | --- | --- |
+| 用户服务 | `MYSQL_URL` | `MYSQL_USERNAME` | `MYSQL_PASSWORD` | `cloud_mall_user` |
+| 商品服务 | `PRODUCT_MYSQL_URL` | `PRODUCT_MYSQL_USERNAME` | `PRODUCT_MYSQL_PASSWORD` | `cloudmall_product` |
+| 订单服务 | `ORDER_MYSQL_URL` | `ORDER_MYSQL_USERNAME` | `ORDER_MYSQL_PASSWORD` | `cloudmall_order` |
+
+### Redis
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `REDIS_HOST` | `127.0.0.1` | Redis 主机 |
 | `REDIS_PORT` | `6379` | Redis 端口 |
 | `REDIS_PASSWORD` | 空 | Redis 密码 |
-| `REDIS_DATABASE` | `0` | Redis 数据库编号 |
+| `REDIS_DATABASE` | `0` | 数据库编号 |
 | `REDIS_CONNECT_TIMEOUT` | `2s` | 连接超时 |
 | `REDIS_TIMEOUT` | `2s` | 命令超时 |
-| `PRODUCT_DETAIL_CACHE_TTL` | `10m` | 商品详情缓存过期时间 |
+| `PRODUCT_DETAIL_CACHE_TTL` | `10m` | 商品详情缓存时间 |
 
-## 订单服务与 MySQL
-
-v0.7 在 `order-service` 中建立 `Entity → Mapper → Service → Controller` 分层，使用 DTO 接收创建参数、VO 输出订单详情，并通过 `UserClient`、`ProductClient` 编排远程查询。
-
-订单服务必须调用其他微服务，因为用户和商品数据分别由用户服务与商品服务拥有。订单服务不能跨库读取它们的表：创建订单时先查询用户，再查询商品名称与价格，并将商品快照保存到自己的 `cloudmall_order` 数据库。之后查询历史订单不依赖商品当前名称或价格。
-
-先在 MySQL 8 中执行订单建表脚本：
-
-```bash
-mysql -u root -p < order-service/src/main/resources/db/schema.sql
-```
-
-订单服务数据源支持环境变量：
-
-| 环境变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `ORDER_MYSQL_URL` | `jdbc:mysql://127.0.0.1:3306/cloudmall_order?...` | 订单库 JDBC 地址 |
-| `ORDER_MYSQL_USERNAME` | `root` | MySQL 用户名 |
-| `ORDER_MYSQL_PASSWORD` | `root` | MySQL 密码 |
-
-订单接口：
-
-| 方法与路径 | 说明 | 成功状态 |
-| --- | --- | --- |
-| `POST /orders` | 调用用户和商品服务后创建订单 | 201 |
-| `GET /orders/{id}` | 从订单库查询订单详情 | 200 |
-
-创建订单示例：
-
-```bash
-curl -X POST http://localhost:8083/orders \
-  -H "Content-Type: application/json" \
-  -d '{"userId":3,"productId":7,"quantity":2}'
-```
-
-真实运行创建接口时，Nacos、用户服务、商品服务、三个独立 MySQL 数据库及订单服务都需要可用。当前不会扣减商品库存：跨服务库存扣减需要完整处理并发、幂等、超卖、失败补偿和分布式一致性，本阶段仅保存订单及商品快照。
-
-## RabbitMQ 订单消息
-
-v0.9 在订单数据库事务提交后发布订单创建消息。订单系统通常还需要通知、积分、库存等后续处理；如果全部串行放在订单接口中，下游耗时或故障会直接拖慢创建请求。消息队列让订单服务发布事件后结束当前职责，由消费者按自己的节奏异步处理，从而降低模块耦合。本阶段消费者只打印消费结果。
-
-同步调用与异步调用的职责不同：创建订单前必须立即确认用户和商品，因此继续使用 OpenFeign 同步调用并等待结果；订单保存后的扩展动作使用 RabbitMQ 异步通知，生产者不等待消费者完成业务处理。
-
-MQ 拓扑：
-
-| 项目 | 配置 |
-| --- | --- |
-| Exchange | `order.exchange`，Direct、持久化 |
-| Queue | `order.queue`，持久化 |
-| RoutingKey | `order.created` |
-| 消息格式 | JSON |
-| 消息字段 | `orderId`、`userId`、`messageType` |
-| `messageType` | `ORDER_CREATED` |
-
-RabbitMQ 连接支持环境变量：
+### RabbitMQ
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -350,16 +302,64 @@ RabbitMQ 连接支持环境变量：
 | `RABBITMQ_VIRTUAL_HOST` | `/` | Virtual Host |
 | `RABBITMQ_CONNECTION_TIMEOUT` | `3s` | 连接超时 |
 
-v0.9 只提供基础消息链路，不实现数据库与 RabbitMQ 的分布式事务。消息发送安排在数据库事务提交后，订单回滚时不会发送；提交后的发送失败只记录错误日志，可靠投递、重试、死信队列和补偿机制留待后续阶段。
+## 项目亮点
 
-## 构建与测试
+以下内容适合用于简历或面试中说明项目设计取舍：
+
+- **微服务拆分思想：** 按用户、商品、订单领域划分边界，服务独立持有数据，避免共享数据库导致的跨领域耦合。
+- **服务间通信设计：** 需要即时结果的业务使用 OpenFeign 同步调用，订单后续事件使用 RabbitMQ 异步通知，明确同步与异步职责。
+- **服务治理设计：** Nacos 管理动态实例，Gateway 和 Feign 均通过服务名寻址，不依赖固定 IP。
+- **缓存设计：** 商品详情采用 Cache-Aside、TTL 和故障回退策略，在提升读取性能的同时保留 MySQL 的最终一致性地位。
+- **异步消息设计：** 订单事务提交后发布持久化 Direct Exchange 消息，避免业务回滚时产生错误事件。
+- **认证鉴权设计：** 用户服务负责签发 JWT，Gateway 统一验签并清理伪造身份头，下游只消费可信身份信息。
+- **数据建模设计：** 订单保存商品快照，历史数据不受商品实时信息变化影响；金额字段使用十进制定点类型。
+- **工程化能力：** Maven 多模块统一版本管理，Docker 多阶段构建，Compose 编排完整运行环境，并提供隔离外部依赖的自动化测试。
+
+## 本地开发与测试
+
+如需在本机直接运行服务，应先启动 MySQL、Redis、RabbitMQ 和 Nacos，并执行各服务的数据库脚本：
+
+```text
+user-service/src/main/resources/db/schema.sql
+product-service/src/main/resources/db/schema.sql
+order-service/src/main/resources/db/schema.sql
+```
+
+服务均支持通过环境变量覆盖 MySQL、Redis、RabbitMQ、Nacos 和 JWT 配置。随后可按模块启动，例如：
+
+```bash
+mvn -pl user-service spring-boot:run
+mvn -pl product-service spring-boot:run
+mvn -pl order-service spring-boot:run
+mvn -pl cloud-gateway spring-boot:run
+```
+
+执行全部测试：
 
 ```bash
 mvn test
 ```
 
-测试会关闭实际 Nacos 注册和 RabbitMQ 监听容器，并为用户、商品和订单服务上下文使用测试范围的 H2 内存数据源；Feign、Redis 与 RabbitMQ 测试使用 Mock 客户端，JWT 测试使用本地测试密钥，因此执行 `mvn test` 时不要求外部基础设施在线。正常启动服务时会连接相应基础设施。
+测试环境会关闭实际 Nacos 注册和 RabbitMQ 监听，三个业务服务使用 H2 内存数据源；Feign、Redis、RabbitMQ 和 JWT 相关测试使用测试替身或本地测试配置，因此运行单元与上下文测试时不要求外部基础设施在线。
 
-## 当前阶段边界
+## 项目演进
 
-当前已实现 Nacos 服务注册发现、Gateway 路由、OpenFeign、用户注册登录与查询、JWT 统一鉴权、商品业务与 Redis 缓存、订单业务及 RabbitMQ 消息通信。暂未实现 OAuth2、RBAC、Redis Token、单点登录、Refresh Token、可靠消息补偿、分布式事务、库存扣减、秒杀、Elasticsearch 搜索和支付业务。
+| 版本 | 主题 | 主要内容 |
+| --- | --- | --- |
+| `v0.1` | 微服务骨架 | Maven 多模块工程、网关与三个业务服务骨架 |
+| `v0.2` | Nacos | 业务服务注册与发现 |
+| `v0.3` | Gateway | 统一入口与基于服务名的动态路由 |
+| `v0.4` | OpenFeign | 声明式服务间 HTTP 调用 |
+| `v0.5` | 用户服务 | 用户注册、BCrypt 密码存储、用户查询与独立数据库 |
+| `v0.6` | 商品服务 | 商品新增、查询、分层结构与独立数据库 |
+| `v0.7` | 订单服务 | 订单创建、商品快照和用户/商品服务编排 |
+| `v0.8` | Redis 缓存 | 商品详情 Cache-Aside 缓存与故障回退 |
+| `v0.9` | RabbitMQ | 订单创建异步消息生产与消费 |
+| `v0.10` | JWT 认证 | 用户登录、Token 签发、Gateway 统一鉴权 |
+| `v0.11` | Docker 部署 | Dockerfile、Compose 编排、数据库初始化与一键启动 |
+
+## 当前范围
+
+当前版本已经覆盖服务注册发现、网关路由、服务间调用、用户认证、商品缓存、订单消息和容器化部署的基础链路。
+
+以下能力尚未实现：OAuth2、RBAC、单点登录、Refresh Token、Redis Token 状态管理、可靠消息补偿、分布式事务、库存扣减、秒杀、Elasticsearch 搜索和支付。它们属于后续演进范围，不是当前版本的隐式依赖。
