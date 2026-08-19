@@ -7,6 +7,15 @@ spring:
     username: ${PRODUCT_MYSQL_USERNAME:root}
     password: ${PRODUCT_MYSQL_PASSWORD:root}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      # Redis 保存可过期的商品查询副本，MySQL 仍是商品数据的最终事实来源。
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
+      timeout: ${REDIS_TIMEOUT:2s}
   cloud:
     nacos:
       discovery:
@@ -18,6 +27,11 @@ spring:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
+
+product:
+  cache:
+    # 商品详情是高频读取数据，短 TTL 可减少数据库压力并限制数据陈旧时间。
+    detail-ttl: ${PRODUCT_DETAIL_CACHE_TTL:10m}
 
 server:
   port: 8082

@@ -1,6 +1,6 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.7，已完成用户、商品和订单三个业务服务的基础持久化，并由订单服务通过 OpenFeign 编排用户与商品查询。
+CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.8，已为商品详情查询接入 Redis 缓存，并保留 MySQL 作为商品数据的最终事实来源。
 
 ## 为什么拆分微服务
 
@@ -22,7 +22,7 @@ Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应�
 | --- | --- | --- |
 | `cloud-gateway` | API 统一入口，通过 Nacos 发现并路由业务服务 | 8080 |
 | `user-service` | 使用 MyBatis-Plus 管理独立用户库，提供用户注册与查询 | 8081 |
-| `product-service` | 使用 MyBatis-Plus 管理独立商品库，提供商品新增与查询 | 8082 |
+| `product-service` | 管理独立商品库，并使用 Redis 缓存商品详情 | 8082 |
 | `order-service` | 管理独立订单库，通过 OpenFeign 调用用户和商品服务 | 8083 |
 | `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
 
@@ -160,6 +160,34 @@ curl -X POST http://localhost:8082/products \
 
 本阶段的 `stock` 只是商品基础字段，不包含并发库存扣减、秒杀或订单占库逻辑。
 
+## 商品详情 Redis 缓存
+
+v0.8 为 `GET /products/{id}` 实现 Cache-Aside（旁路缓存）流程：先使用商品 ID 查询 Redis；命中时直接返回，未命中时查询 MySQL，并把成功结果以 JSON 写入 Redis。商品详情通常读取频率高于修改频率，缓存可以缩短热点查询响应时间并降低 MySQL 压力。
+
+Redis 与 MySQL 的职责不同：Redis 保存可丢失、可过期的商品查询副本，负责加速读取；MySQL 负责持久化和事务，是商品数据的最终事实来源。Redis 不可用或缓存内容损坏时，服务会回退到 MySQL，避免缓存故障阻断正常查询。
+
+缓存设计：
+
+| 项目 | 配置 |
+| --- | --- |
+| Key | `product:detail:{id}` |
+| Value | `ProductVO` 的 JSON |
+| 默认过期时间 | 10 分钟 |
+| 未命中 | 查询 MySQL，成功后回填 Redis |
+| Redis 异常 | 记录警告并回退到 MySQL |
+
+Redis 连接和缓存过期时间支持环境变量：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `REDIS_HOST` | `127.0.0.1` | Redis 主机 |
+| `REDIS_PORT` | `6379` | Redis 端口 |
+| `REDIS_PASSWORD` | 空 | Redis 密码 |
+| `REDIS_DATABASE` | `0` | Redis 数据库编号 |
+| `REDIS_CONNECT_TIMEOUT` | `2s` | 连接超时 |
+| `REDIS_TIMEOUT` | `2s` | 命令超时 |
+| `PRODUCT_DETAIL_CACHE_TTL` | `10m` | 商品详情缓存过期时间 |
+
 ## 订单服务与 MySQL
 
 v0.7 在 `order-service` 中建立 `Entity → Mapper → Service → Controller` 分层，使用 DTO 接收创建参数、VO 输出订单详情，并通过 `UserClient`、`ProductClient` 编排远程查询。
@@ -203,8 +231,8 @@ curl -X POST http://localhost:8083/orders \
 mvn test
 ```
 
-测试会关闭实际 Nacos 注册，并为用户、商品和订单服务上下文使用测试范围的 H2 内存数据源；Feign 业务测试使用 Mock 客户端，因此执行 `mvn test` 时不要求 Nacos Server 或 MySQL 在线。正常启动服务时会连接各自配置的 MySQL 并注册到 Nacos。
+测试会关闭实际 Nacos 注册，并为用户、商品和订单服务上下文使用测试范围的 H2 内存数据源；Feign 和 Redis 缓存测试使用 Mock 客户端，因此执行 `mvn test` 时不要求 Nacos Server、MySQL 或 Redis 在线。正常启动服务时会连接各自配置的 MySQL、注册到 Nacos，商品服务还会按配置使用 Redis。
 
 ## 当前阶段边界
 
-当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信、用户注册与查询、商品新增与查询，以及订单创建与查询。暂未实现登录 JWT、Nacos 配置中心、Redis、消息队列、库存扣减、秒杀、Elasticsearch 搜索和支付业务。
+当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信、用户注册与查询、商品新增与查询、商品详情 Redis 缓存，以及订单创建与查询。暂未实现登录 JWT、Nacos 配置中心、消息队列、分布式锁、库存扣减、秒杀、Elasticsearch 搜索和支付业务。

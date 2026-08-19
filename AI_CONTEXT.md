@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.7 订单服务业务化阶段
-- **当前状态：** 用户、商品和订单服务分别管理独立 MySQL 数据库；订单服务通过 OpenFeign 查询用户与商品，并保存订单及商品快照。
+- **当前版本：** v0.8 商品 Redis 缓存阶段
+- **当前状态：** 用户、商品和订单服务分别管理独立 MySQL 数据库；商品详情采用 Redis Cache-Aside 缓存，订单服务通过 OpenFeign 查询用户与商品。
 
 ## 一、项目目标
 
@@ -35,6 +35,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - MyBatis-Plus 3.5.9
 - Lombok
 - Spring Security Crypto（BCrypt）
+- Spring Data Redis（Lettuce 客户端）
 - Maven 3，多模块工程
 
 父工程坐标为：`com.cloudmall:cloud-mall:1.0.0-SNAPSHOT`。
@@ -95,11 +96,11 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `product-service`
 
-当前是独立启动的 Spring Boot Web 应用，默认端口为 `8082`，启动后以 `product-service` 注册到 Nacos。该服务独占 `cloudmall_product` MySQL 数据库，使用 MyBatis-Plus 管理 `product` 表。
+当前是独立启动的 Spring Boot Web 应用，默认端口为 `8082`，启动后以 `product-service` 注册到 Nacos。该服务独占 `cloudmall_product` MySQL 数据库，使用 MyBatis-Plus 管理 `product` 表，并使用 Spring Data Redis 缓存商品详情。
 
 当前接口：
 
-- `GET /products/{id}`：查询商品详情；不存在时返回 404。
+- `GET /products/{id}`：先查询 Redis，未命中时查询 MySQL 并回填缓存；不存在时返回 404。
 - `GET /products/list`：按 ID 倒序查询全部商品，本阶段不包含分页和搜索。
 - `POST /products`：校验名称、价格、库存、分类和状态后新增商品，成功返回 201。
 
@@ -109,10 +110,16 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - `entity/Product`：仅供商品服务内部持久化使用。
 - `mapper/ProductMapper`：MyBatis-Plus `BaseMapper`。
 - `service/ProductService`、`service/impl/ProductServiceImpl`：商品创建和查询业务。
+- `cache/ProductDetailCache`：使用 `StringRedisTemplate` 读写商品详情 JSON，并在 Redis 异常时回退到 MySQL。
+- `config/ProductCacheProperties`：管理商品详情缓存 TTL，默认 10 分钟。
 - `web/ProductController`、`web/ProductExceptionHandler`：HTTP 接口与异常响应。
 - `vo/ProductVO`：商品对外响应模型。
 
 建库建表脚本位于 `product-service/src/main/resources/db/schema.sql`。数据源可通过 `PRODUCT_MYSQL_URL`、`PRODUCT_MYSQL_USERNAME`、`PRODUCT_MYSQL_PASSWORD` 配置。价格使用 `BigDecimal`/`DECIMAL(10,2)`；`stock` 当前只是基础字段，尚无库存扣减业务。
+
+商品详情缓存 Key 为 `product:detail:{id}`，Value 为 `ProductVO` JSON，默认 TTL 为 10 分钟，可通过 `PRODUCT_DETAIL_CACHE_TTL` 覆盖。Redis 连接可通过 `REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`、`REDIS_DATABASE`、`REDIS_CONNECT_TIMEOUT`、`REDIS_TIMEOUT` 配置。缓存不存在、不可用或内容损坏时查询 MySQL；只有 MySQL 查询成功才回填缓存，不缓存不存在的商品。
+
+> 中文注释：商品详情通常是高频读取数据，Redis 缓存可以减少重复数据库查询并降低 MySQL 压力。Redis 只保存带过期时间的查询副本，MySQL 负责持久化与事务并始终是最终事实来源，不能用缓存替代数据库。
 
 > 中文注释：商品服务独立拆分，是因为商品资料、价格、上下架和库存的变化频率及访问压力与用户账户不同，独立边界支持单独发布与扩容。
 
@@ -236,6 +243,14 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - 明确不执行库存扣减，不调用任何商品写接口。
 - 新增 Service、Controller 与双 Feign 客户端装配测试；测试使用 H2 和 Mock 客户端。
 
+### v0.8：商品 Redis 缓存
+
+- `product-service` 引入 Spring Data Redis，并配置 Redis 连接参数。
+- `GET /products/{id}` 实现 Cache-Aside：Redis 命中直接返回，未命中查询 MySQL 并回填缓存。
+- 缓存 Key 固定为 `product:detail:{id}`，Value 为商品 VO 的 JSON，默认 TTL 为 10 分钟。
+- Redis 读取、写入或反序列化失败时回退到 MySQL，缓存故障不阻断商品查询。
+- 新增缓存读写、TTL、损坏数据清理、缓存命中和未命中测试；测试不依赖真实 Redis。
+
 > 中文注释：Feign 将远程 HTTP 调用声明为 Java 接口，统一请求映射和 DTO 解析；配合 Nacos 与 LoadBalancer 后，调用方只关心稳定的服务名和契约，不需要管理动态实例地址。
 
 > 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
@@ -246,13 +261,13 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 mvn test
 ```
 
-最近一次 v0.7 验证结果：Maven Reactor 六个模块全部成功，共二十九个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册，三个业务服务上下文使用测试范围的 H2 内存数据源，Feign 业务调用使用 Mock 客户端，因此不要求本机 Nacos 或 MySQL 在线。
+最近一次 v0.8 验证结果：Maven Reactor 六个模块全部成功，共三十三个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册，三个业务服务上下文使用测试范围的 H2 内存数据源，Feign 和 Redis 缓存测试使用 Mock 客户端，因此不要求本机 Nacos、MySQL 或 Redis 在线。
 
 ## 五、当前未实现
 
 - Nacos 配置中心（当前只使用 Discovery，不包含 Config）。
-- Redis 缓存（包括商品缓存）。
 - 消息队列（MQ）。
+- 分布式锁。
 - 登录与 JWT 认证。
 - 秒杀业务。
 - Elasticsearch 商品搜索。
@@ -301,6 +316,12 @@ mvn test
 - 已接入独立 MySQL 订单库、MyBatis-Plus、MySQL Driver 和 Lombok。
 - 已实现订单创建、订单查询及用户/商品 Feign 业务调用。
 - 当前只创建状态为 0 的订单，库存、支付和更完整的状态流转留待后续阶段。
+
+### v0.8：商品 Redis 缓存（已完成）
+
+- 已引入 Spring Data Redis 并支持通过环境变量配置连接和 TTL。
+- 已实现商品详情 Cache-Aside 查询与 Redis 故障回退。
+- 当前没有实现分布式锁、缓存预热或缓存空值，相关并发与缓存治理能力留待后续阶段。
 
 ## 新会话接手约定
 

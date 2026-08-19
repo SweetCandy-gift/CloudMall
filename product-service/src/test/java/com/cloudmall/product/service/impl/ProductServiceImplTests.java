@@ -1,6 +1,7 @@
 package com.cloudmall.product.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.cloudmall.product.cache.ProductDetailCache;
 import com.cloudmall.product.dto.ProductCreateDTO;
 import com.cloudmall.product.entity.Product;
 import com.cloudmall.product.exception.ProductBusinessException;
@@ -16,11 +17,13 @@ import org.springframework.http.HttpStatus;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,17 +32,20 @@ class ProductServiceImplTests {
 
     @Mock
     private ProductMapper productMapper;
+    @Mock
+    private ProductDetailCache productDetailCache;
 
     private ProductServiceImpl productService;
 
     @BeforeEach
     void setUp() {
-        productService = new ProductServiceImpl(productMapper);
+        productService = new ProductServiceImpl(productMapper, productDetailCache);
     }
 
     @Test
-    void shouldReturnProductById() {
+    void shouldQueryDatabaseAndCacheProductWhenCacheMisses() {
         Product product = product(7L, "机械键盘");
+        when(productDetailCache.get(7L)).thenReturn(Optional.empty());
         when(productMapper.selectById(7L)).thenReturn(product);
 
         ProductVO result = productService.getById(7L);
@@ -47,10 +53,23 @@ class ProductServiceImplTests {
         assertEquals(7L, result.id());
         assertEquals("机械键盘", result.name());
         assertEquals(new BigDecimal("199.00"), result.price());
+        verify(productDetailCache).put(result);
+    }
+
+    @Test
+    void shouldReturnCachedProductWithoutQueryingDatabase() {
+        ProductVO cachedProduct = productVO(7L, "缓存键盘");
+        when(productDetailCache.get(7L)).thenReturn(Optional.of(cachedProduct));
+
+        ProductVO result = productService.getById(7L);
+
+        assertEquals("缓存键盘", result.name());
+        verify(productMapper, never()).selectById(7L);
     }
 
     @Test
     void shouldReportMissingProduct() {
+        when(productDetailCache.get(99L)).thenReturn(Optional.empty());
         when(productMapper.selectById(99L)).thenReturn(null);
 
         ProductBusinessException exception = assertThrows(
@@ -104,5 +123,12 @@ class ProductServiceImplTests {
         product.setCreateTime(now);
         product.setUpdateTime(now);
         return product;
+    }
+
+    private ProductVO productVO(Long id, String name) {
+        Product product = product(id, name);
+        return new ProductVO(product.getId(), product.getName(), product.getDescription(),
+                product.getPrice(), product.getStock(), product.getCategoryId(), product.getStatus(),
+                product.getCreateTime(), product.getUpdateTime());
     }
 }

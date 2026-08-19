@@ -1,6 +1,7 @@
 package com.cloudmall.product.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.cloudmall.product.cache.ProductDetailCache;
 import com.cloudmall.product.dto.ProductCreateDTO;
 import com.cloudmall.product.entity.Product;
 import com.cloudmall.product.exception.ProductBusinessException;
@@ -29,18 +30,27 @@ public class ProductServiceImpl implements ProductService {
     private static final int DEFAULT_STATUS = 1;
 
     private final ProductMapper productMapper;
+    private final ProductDetailCache productDetailCache;
 
-    public ProductServiceImpl(ProductMapper productMapper) {
+    public ProductServiceImpl(ProductMapper productMapper, ProductDetailCache productDetailCache) {
         this.productMapper = productMapper;
+        this.productDetailCache = productDetailCache;
     }
 
     @Override
     public ProductVO getById(Long id) {
+        // Cache-Aside：先查 Redis，未命中再查 MySQL 并回填带 TTL 的缓存。
+        ProductVO cachedProduct = productDetailCache.get(id).orElse(null);
+        if (cachedProduct != null) {
+            return cachedProduct;
+        }
         Product product = productMapper.selectById(id);
         if (product == null) {
             throw new ProductBusinessException(HttpStatus.NOT_FOUND, "商品不存在");
         }
-        return toProductVO(product);
+        ProductVO productVO = toProductVO(product);
+        productDetailCache.put(productVO);
+        return productVO;
     }
 
     @Override
