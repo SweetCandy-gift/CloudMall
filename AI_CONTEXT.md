@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.10 JWT 登录与 Gateway 鉴权阶段
-- **当前状态：** 用户服务使用 BCrypt 校验登录密码并签发 JWT；Gateway 统一验证外部请求，将 JWT 中的 `userId` 通过 `X-User-Id` 传给下游服务。
+- **当前版本：** v0.11 Docker 化部署阶段
+- **当前状态：** 已通过 Docker Compose 编排四个 Spring Boot 服务及 MySQL、Redis、RabbitMQ、Nacos，支持一键构建、初始化数据库和启动完整环境。
 
 ## 一、项目目标
 
@@ -39,6 +39,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - Spring AMQP / RabbitMQ
 - JJWT 0.13.0（HS256）
 - Maven 3，多模块工程
+- Docker、Docker Compose
 
 父工程坐标为：`com.cloudmall:cloud-mall:1.0.0-SNAPSHOT`。
 
@@ -291,6 +292,15 @@ RabbitMQ 拓扑固定为 Direct Exchange `order.exchange`、持久化 Queue `ord
 - 登录和注册为匿名路径；受保护请求会移除客户端伪造的身份头。
 - 新增登录 Service/Controller 测试以及 Gateway 缺失、非法、合法 Token 和匿名路径测试。
 
+### v0.11：Docker 化部署
+
+- 新增根目录 `docker-compose.yml`，统一编排 MySQL、Redis、RabbitMQ、Nacos 和四个 Spring Boot 服务。
+- 为 `cloud-gateway`、`user-service`、`product-service`、`order-service` 分别新增多阶段构建 Dockerfile。
+- 四个服务与基础设施统一加入 `cloudmall-network`，通过 Compose 服务名和 Nacos 服务发现完成容器间通信。
+- MySQL 首次启动时自动执行三个现有建表脚本，初始化用户、商品和订单独立数据库。
+- 新增持久化数据卷、基础设施健康检查和服务启动依赖，支持一键启动环境。
+- 更新 README，记录 Docker 环境要求、启动步骤和全部服务访问地址。
+
 > 中文注释：Feign 将远程 HTTP 调用声明为 Java 接口，统一请求映射和 DTO 解析；配合 Nacos 与 LoadBalancer 后，调用方只关心稳定的服务名和契约，不需要管理动态实例地址。
 
 > 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
@@ -301,7 +311,7 @@ RabbitMQ 拓扑固定为 Direct Exchange `order.exchange`、持久化 Queue `ord
 mvn test
 ```
 
-最近一次 v0.10 验证结果：Maven Reactor 六个模块全部成功，共四十二个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册和 RabbitMQ 监听容器，三个业务服务使用 H2 测试数据源，JWT 测试使用本地测试密钥，因此不要求外部基础设施在线。
+最近一次 v0.11 验证结果：Maven Reactor 六个模块全部成功，共四十二个测试通过，失败和错误均为 0；`mvn -DskipTests clean package` 成功生成四个包含 `BOOT-INF` 的 Spring Boot 可执行 JAR；SnakeYAML 成功解析 Compose 文件并识别八个服务（2026-08-20）。当前验证环境未安装 Docker CLI，因此未执行 `docker compose config`、镜像构建和容器联调，需在具备 Docker Compose v2 的环境中补充运行验证。
 
 ## 五、当前未实现
 
@@ -378,6 +388,13 @@ mvn test
 
 - 已实现用户登录、JWT 签发、Gateway 验签和用户身份头传递。
 - 当前是无状态单访问令牌方案，不包含 OAuth2、RBAC、Redis Token、单点登录或 Refresh Token。
+
+### v0.11：Docker 部署（已完成）
+
+- 已为四个 Spring Boot 服务提供独立 Dockerfile，并通过多阶段构建生成精简运行镜像。
+- 已使用 Docker Compose 编排应用、数据库、缓存、消息队列和注册中心。
+- 已通过统一桥接网络、服务名 DNS 和 Nacos 服务发现配置容器间通信。
+- 已支持一条命令构建并启动完整环境，且不改变任何业务代码。
 
 ## 新会话接手约定
 

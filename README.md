@@ -1,6 +1,6 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.10，已实现用户 JWT 登录、Gateway 统一鉴权和用户身份头传递。
+CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.11，已支持使用 Docker Compose 一键构建并启动网关、业务服务及全部依赖环境。
 
 ## 为什么拆分微服务
 
@@ -25,6 +25,61 @@ Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应�
 | `product-service` | 管理独立商品库，并使用 Redis 缓存商品详情 | 8082 |
 | `order-service` | 管理独立订单库，通过 OpenFeign 同步查询并用 RabbitMQ 发布订单事件 | 8083 |
 | `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
+
+## Docker 化部署
+
+### 环境要求
+
+- Docker Engine 24+ 或 Docker Desktop 4+
+- Docker Compose v2（使用 `docker compose`）
+- 建议至少提供 4 GB 可用内存
+- 首次启动需要联网拉取基础镜像和 Maven 依赖
+
+使用 Docker 部署时，本机不需要单独安装 Java、Maven、MySQL、Redis、RabbitMQ 或 Nacos。
+
+### 启动步骤
+
+在项目根目录执行：
+
+```bash
+docker-compose up -d
+```
+
+如果本机只提供新版 Compose 子命令，等价命令为：
+
+```bash
+docker compose up -d
+```
+
+Compose 会构建四个 Spring Boot 服务镜像，启动 MySQL、Redis、RabbitMQ 和 Nacos，并在 MySQL 数据卷首次创建时自动初始化用户库、商品库和订单库。可使用以下命令查看状态与日志：
+
+```bash
+docker compose ps
+docker compose logs -f
+```
+
+停止环境：
+
+```bash
+docker compose down
+```
+
+如需同时删除 MySQL、Redis 和 RabbitMQ 的持久化数据卷，可显式执行 `docker compose down -v`。
+
+### 服务访问地址
+
+| 服务 | 地址 | 说明 |
+| --- | --- | --- |
+| Cloud Gateway | `http://localhost:8080` | 对外 API 统一入口 |
+| User Service | `http://localhost:8081` | 用户服务直连地址 |
+| Product Service | `http://localhost:8082` | 商品服务直连地址 |
+| Order Service | `http://localhost:8083` | 订单服务直连地址 |
+| Nacos 控制台 | `http://localhost:8848/nacos` | 服务注册与发现控制台 |
+| RabbitMQ 管理台 | `http://localhost:15672` | 用户名/密码：`cloudmall` / `cloudmall` |
+| MySQL | `localhost:3306` | 用户名/密码：`root` / `root` |
+| Redis | `localhost:6379` | 无密码 |
+
+所有容器加入 `cloudmall-network` 桥接网络。服务通过 Compose DNS 使用容器服务名通信：应用连接 `mysql`、`redis`、`rabbitmq` 和 `nacos`，Gateway 与订单服务则通过 Nacos 中注册的服务名发现业务实例，不依赖固定容器 IP。
 
 ## Nacos 服务注册
 
