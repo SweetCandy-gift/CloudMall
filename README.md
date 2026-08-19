@@ -1,6 +1,6 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.5，已接入 Nacos、Gateway、OpenFeign，并完成用户服务的 MySQL 持久化与基础用户业务。
+CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.6，已接入 Nacos、Gateway、OpenFeign，并完成用户服务与商品服务的 MySQL 持久化及基础业务。
 
 ## 为什么拆分微服务
 
@@ -22,7 +22,7 @@ Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应�
 | --- | --- | --- |
 | `cloud-gateway` | API 统一入口，通过 Nacos 发现并路由业务服务 | 8080 |
 | `user-service` | 使用 MyBatis-Plus 管理独立用户库，提供用户注册与查询 | 8081 |
-| `product-service` | 商品领域服务骨架，启动后注册到 Nacos | 8082 |
+| `product-service` | 使用 MyBatis-Plus 管理独立商品库，提供商品新增与查询 | 8082 |
 | `order-service` | 通过 OpenFeign 调用用户服务，启动后注册到 Nacos | 8083 |
 | `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
 
@@ -53,7 +53,7 @@ mvn -pl user-service spring-boot:run
 | 外部路径 | 目标服务 | 下游路径示例 |
 | --- | --- | --- |
 | `/api/user/**` | `user-service` | `/api/user/profile` → `/profile` |
-| `/api/product/**` | `product-service` | `/api/product/list` → `/list` |
+| `/api/product/**` | `product-service` | `/api/product/products/list` → `/products/list` |
 | `/api/order/**` | `order-service` | `/api/order/detail` → `/detail` |
 
 启动网关：
@@ -62,7 +62,7 @@ mvn -pl user-service spring-boot:run
 mvn -pl cloud-gateway spring-boot:run
 ```
 
-商品与订单业务接口仍未实现；当前用户服务已提供注册和查询接口。
+用户与商品服务已提供基础业务接口，订单业务仍未实现。
 
 ## OpenFeign 服务间调用
 
@@ -122,14 +122,52 @@ curl -X POST http://localhost:8081/users/register \
 
 密码不能明文保存：数据库泄露时明文会直接暴露用户凭据。注册流程只将 BCrypt 带盐单向哈希写入 `password` 字段，响应 VO 明确排除密码。用户名唯一性由业务层预检查和 `uk_sys_user_username` 数据库唯一索引共同保证。
 
+## 商品服务与 MySQL
+
+v0.6 在 `product-service` 中采用 `Entity → Mapper → Service → Controller` 分层，使用 DTO 校验新增参数、VO 输出商品详情。价格使用 `BigDecimal` 和 MySQL `DECIMAL(10,2)`，避免使用浮点数造成金额精度误差。
+
+商品服务独立拆分，是因为商品资料、价格、上下架和库存的变化频率及访问压力与用户账户不同，可以独立开发、发布和扩容。商品数据不能与用户数据库混合，否则服务容易绕过 API 直接依赖彼此表结构，破坏领域边界和独立发布能力。
+
+先在 MySQL 8 中执行商品建表脚本：
+
+```bash
+mysql -u root -p < product-service/src/main/resources/db/schema.sql
+```
+
+商品服务数据源支持环境变量：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PRODUCT_MYSQL_URL` | `jdbc:mysql://127.0.0.1:3306/cloudmall_product?...` | 商品库 JDBC 地址 |
+| `PRODUCT_MYSQL_USERNAME` | `root` | MySQL 用户名 |
+| `PRODUCT_MYSQL_PASSWORD` | `root` | MySQL 密码 |
+
+商品接口：
+
+| 方法与路径 | 说明 | 成功状态 |
+| --- | --- | --- |
+| `GET /products/{id}` | 查询商品详情，不存在时返回 404 | 200 |
+| `GET /products/list` | 按 ID 倒序查询全部商品 | 200 |
+| `POST /products` | 校验参数并新增商品 | 201 |
+
+新增商品示例：
+
+```bash
+curl -X POST http://localhost:8082/products \
+  -H "Content-Type: application/json" \
+  -d '{"name":"机械键盘","description":"有线键盘","price":199.00,"stock":20,"categoryId":3,"status":1}'
+```
+
+本阶段的 `stock` 只是商品基础字段，不包含并发库存扣减、秒杀或订单占库逻辑。
+
 ## 构建与测试
 
 ```bash
 mvn test
 ```
 
-测试会关闭实际 Nacos 注册，并为用户服务上下文使用测试范围的 H2 内存数据源，因此执行 `mvn test` 时不要求 Nacos Server 或 MySQL 在线。正常启动用户服务时会连接配置的 MySQL 并注册到 Nacos。
+测试会关闭实际 Nacos 注册，并为用户服务和商品服务上下文使用测试范围的 H2 内存数据源，因此执行 `mvn test` 时不要求 Nacos Server 或 MySQL 在线。正常启动服务时会连接各自配置的 MySQL 并注册到 Nacos。
 
 ## 当前阶段边界
 
-当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信，以及用户注册和用户查询。暂未实现登录 JWT、Nacos 配置中心、Redis、消息队列、商品业务、订单业务和支付业务。
+当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信、用户注册与查询，以及商品新增、详情和列表查询。暂未实现登录 JWT、Nacos 配置中心、Redis、消息队列、秒杀、Elasticsearch 搜索、订单业务和支付业务。

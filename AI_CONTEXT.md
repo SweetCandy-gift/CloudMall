@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.5 用户服务业务化阶段
-- **当前状态：** Nacos、Gateway 和 OpenFeign 链路保持可用；用户服务已接入独立 MySQL 数据库，并实现用户注册与按 ID 查询。
+- **当前版本：** v0.6 商品服务业务化阶段
+- **当前状态：** Nacos、Gateway 和 OpenFeign 链路保持可用；用户服务和商品服务分别管理独立 MySQL 数据库，商品服务已实现新增、详情与列表查询。
 
 ## 一、项目目标
 
@@ -95,7 +95,28 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `product-service`
 
-当前是独立启动的 Spring Boot Web 应用，默认端口为 `8082`，启动后以 `product-service` 注册到 Nacos。
+当前是独立启动的 Spring Boot Web 应用，默认端口为 `8082`，启动后以 `product-service` 注册到 Nacos。该服务独占 `cloudmall_product` MySQL 数据库，使用 MyBatis-Plus 管理 `product` 表。
+
+当前接口：
+
+- `GET /products/{id}`：查询商品详情；不存在时返回 404。
+- `GET /products/list`：按 ID 倒序查询全部商品，本阶段不包含分页和搜索。
+- `POST /products`：校验名称、价格、库存、分类和状态后新增商品，成功返回 201。
+
+当前分层：
+
+- `dto/ProductCreateDTO`：新增商品请求及 Bean Validation 规则。
+- `entity/Product`：仅供商品服务内部持久化使用。
+- `mapper/ProductMapper`：MyBatis-Plus `BaseMapper`。
+- `service/ProductService`、`service/impl/ProductServiceImpl`：商品创建和查询业务。
+- `web/ProductController`、`web/ProductExceptionHandler`：HTTP 接口与异常响应。
+- `vo/ProductVO`：商品对外响应模型。
+
+建库建表脚本位于 `product-service/src/main/resources/db/schema.sql`。数据源可通过 `PRODUCT_MYSQL_URL`、`PRODUCT_MYSQL_USERNAME`、`PRODUCT_MYSQL_PASSWORD` 配置。价格使用 `BigDecimal`/`DECIMAL(10,2)`；`stock` 当前只是基础字段，尚无库存扣减业务。
+
+> 中文注释：商品服务独立拆分，是因为商品资料、价格、上下架和库存的变化频率及访问压力与用户账户不同，独立边界支持单独发布与扩容。
+
+> 中文注释：商品数据库不能与用户数据库混合。共享表会使服务绕过 API 依赖其他领域的表结构，导致跨服务耦合；商品数据只能由商品服务维护，其他服务必须通过契约协作。
 
 未来职责：
 
@@ -171,6 +192,16 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - 保留 `displayName` 输出字段，兼容订单服务现有 OpenFeign `UserDTO` 契约。
 - 新增 Service 业务测试、Controller 接口测试；上下文测试使用仅限测试的 H2 内存数据源，不依赖本机 MySQL。
 
+### v0.6：商品服务业务化
+
+- `product-service` 引入 MyBatis-Plus Spring Boot 3 Starter、MySQL Driver、Lombok 和参数校验依赖。
+- 新增独立 `cloudmall_product` 数据库和 `product` 表脚本，包含商品字段及分类、状态索引。
+- 建立 Entity、Mapper、Service、Controller、DTO、VO 分层结构。
+- 实现 `GET /products/{id}` 商品详情查询和商品不存在响应。
+- 实现 `GET /products/list` 基础商品列表查询。
+- 实现 `POST /products` 新增商品，包含价格、库存、分类、状态等参数校验。
+- 新增 Service、Controller 与上下文测试；测试使用 H2，不要求真实 MySQL 在线。
+
 > 中文注释：Feign 将远程 HTTP 调用声明为 Java 接口，统一请求映射和 DTO 解析；配合 Nacos 与 LoadBalancer 后，调用方只关心稳定的服务名和契约，不需要管理动态实例地址。
 
 > 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
@@ -181,15 +212,16 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 mvn test
 ```
 
-最近一次 v0.5 验证结果：Maven Reactor 六个模块全部成功，共十二个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册，用户服务上下文使用测试范围的 H2 内存数据源，因此不要求本机 Nacos 或 MySQL 在线。
+最近一次 v0.6 验证结果：Maven Reactor 六个模块全部成功，共二十一个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册，用户服务和商品服务上下文使用测试范围的 H2 内存数据源，因此不要求本机 Nacos 或 MySQL 在线。
 
 ## 五、当前未实现
 
 - Nacos 配置中心（当前只使用 Discovery，不包含 Config）。
-- Redis 缓存。
+- Redis 缓存（包括商品缓存）。
 - 消息队列（MQ）。
 - 登录与 JWT 认证。
-- 商品业务。
+- 秒杀业务。
+- Elasticsearch 商品搜索。
 - 订单业务。
 - 支付业务。
 - 自动化数据库迁移工具（当前建表脚本需手动执行）。
@@ -224,11 +256,11 @@ mvn test
 - 已实现用户注册、用户名唯一校验、BCrypt 密码存储和用户查询。
 - 已建立用户服务独立数据库及规范分层。
 
-### v0.6：商品服务
+### v0.6：商品服务（已完成）
 
-- 设计商品领域模型和接口契约。
-- 实现商品管理与查询的最小业务闭环。
-- 根据明确需求再规划库存能力。
+- 已接入独立 MySQL 商品库、MyBatis-Plus、MySQL Driver 和 Lombok。
+- 已实现商品详情、列表查询和新增商品接口。
+- 当前库存仅作为商品字段，缓存、搜索、秒杀和库存扣减仍留待后续阶段。
 
 ### v0.7：订单服务
 

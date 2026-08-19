@@ -1,6 +1,12 @@
 spring:
   application:
     name: product-service
+  datasource:
+    # 商品服务使用独立商品库，用户服务不能直接读写商品表，避免跨领域数据耦合。
+    url: ${PRODUCT_MYSQL_URL:jdbc:mysql://127.0.0.1:3306/cloudmall_product?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${PRODUCT_MYSQL_USERNAME:root}
+    password: ${PRODUCT_MYSQL_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
   cloud:
     nacos:
       discovery:
@@ -8,6 +14,10 @@ spring:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
         namespace: ${NACOS_NAMESPACE:}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
 
 server:
   port: 8082
