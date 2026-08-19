@@ -1,6 +1,6 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.8，已为商品详情查询接入 Redis 缓存，并保留 MySQL 作为商品数据的最终事实来源。
+CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.9，订单创建成功后会通过 RabbitMQ 发布并消费订单创建消息，具备异步通信基础能力。
 
 ## 为什么拆分微服务
 
@@ -23,7 +23,7 @@ Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应�
 | `cloud-gateway` | API 统一入口，通过 Nacos 发现并路由业务服务 | 8080 |
 | `user-service` | 使用 MyBatis-Plus 管理独立用户库，提供用户注册与查询 | 8081 |
 | `product-service` | 管理独立商品库，并使用 Redis 缓存商品详情 | 8082 |
-| `order-service` | 管理独立订单库，通过 OpenFeign 调用用户和商品服务 | 8083 |
+| `order-service` | 管理独立订单库，通过 OpenFeign 同步查询并用 RabbitMQ 发布订单事件 | 8083 |
 | `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
 
 ## Nacos 服务注册
@@ -225,14 +225,44 @@ curl -X POST http://localhost:8083/orders \
 
 真实运行创建接口时，Nacos、用户服务、商品服务、三个独立 MySQL 数据库及订单服务都需要可用。当前不会扣减商品库存：跨服务库存扣减需要完整处理并发、幂等、超卖、失败补偿和分布式一致性，本阶段仅保存订单及商品快照。
 
+## RabbitMQ 订单消息
+
+v0.9 在订单数据库事务提交后发布订单创建消息。订单系统通常还需要通知、积分、库存等后续处理；如果全部串行放在订单接口中，下游耗时或故障会直接拖慢创建请求。消息队列让订单服务发布事件后结束当前职责，由消费者按自己的节奏异步处理，从而降低模块耦合。本阶段消费者只打印消费结果。
+
+同步调用与异步调用的职责不同：创建订单前必须立即确认用户和商品，因此继续使用 OpenFeign 同步调用并等待结果；订单保存后的扩展动作使用 RabbitMQ 异步通知，生产者不等待消费者完成业务处理。
+
+MQ 拓扑：
+
+| 项目 | 配置 |
+| --- | --- |
+| Exchange | `order.exchange`，Direct、持久化 |
+| Queue | `order.queue`，持久化 |
+| RoutingKey | `order.created` |
+| 消息格式 | JSON |
+| 消息字段 | `orderId`、`userId`、`messageType` |
+| `messageType` | `ORDER_CREATED` |
+
+RabbitMQ 连接支持环境变量：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `RABBITMQ_HOST` | `127.0.0.1` | RabbitMQ 主机 |
+| `RABBITMQ_PORT` | `5672` | AMQP 端口 |
+| `RABBITMQ_USERNAME` | `guest` | 用户名 |
+| `RABBITMQ_PASSWORD` | `guest` | 密码 |
+| `RABBITMQ_VIRTUAL_HOST` | `/` | Virtual Host |
+| `RABBITMQ_CONNECTION_TIMEOUT` | `3s` | 连接超时 |
+
+v0.9 只提供基础消息链路，不实现数据库与 RabbitMQ 的分布式事务。消息发送安排在数据库事务提交后，订单回滚时不会发送；提交后的发送失败只记录错误日志，可靠投递、重试、死信队列和补偿机制留待后续阶段。
+
 ## 构建与测试
 
 ```bash
 mvn test
 ```
 
-测试会关闭实际 Nacos 注册，并为用户、商品和订单服务上下文使用测试范围的 H2 内存数据源；Feign 和 Redis 缓存测试使用 Mock 客户端，因此执行 `mvn test` 时不要求 Nacos Server、MySQL 或 Redis 在线。正常启动服务时会连接各自配置的 MySQL、注册到 Nacos，商品服务还会按配置使用 Redis。
+测试会关闭实际 Nacos 注册和 RabbitMQ 监听容器，并为用户、商品和订单服务上下文使用测试范围的 H2 内存数据源；Feign、Redis 与 RabbitMQ 测试使用 Mock 客户端，因此执行 `mvn test` 时不要求 Nacos Server、MySQL、Redis 或 RabbitMQ 在线。正常启动服务时会连接相应基础设施。
 
 ## 当前阶段边界
 
-当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信、用户注册与查询、商品新增与查询、商品详情 Redis 缓存，以及订单创建与查询。暂未实现登录 JWT、Nacos 配置中心、消息队列、分布式锁、库存扣减、秒杀、Elasticsearch 搜索和支付业务。
+当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信、用户注册与查询、商品新增与查询、商品详情 Redis 缓存、订单创建与查询，以及 RabbitMQ 订单消息生产消费。暂未实现登录 JWT、Nacos 配置中心、可靠消息补偿、分布式事务、分布式锁、库存扣减、秒杀、Elasticsearch 搜索和支付业务。

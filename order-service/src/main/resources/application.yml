@@ -7,6 +7,14 @@ spring:
     username: ${ORDER_MYSQL_USERNAME:root}
     password: ${ORDER_MYSQL_PASSWORD:root}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  rabbitmq:
+    # RabbitMQ 承载订单创建后的异步事件，避免后续处理阻塞订单接口。
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    virtual-host: ${RABBITMQ_VIRTUAL_HOST:/}
+    connection-timeout: ${RABBITMQ_CONNECTION_TIMEOUT:3s}
   cloud:
     nacos:
       discovery:

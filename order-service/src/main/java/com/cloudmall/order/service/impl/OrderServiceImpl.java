@@ -8,8 +8,10 @@ import com.cloudmall.order.dto.OrderCreateDTO;
 import com.cloudmall.order.entity.Order;
 import com.cloudmall.order.exception.OrderBusinessException;
 import com.cloudmall.order.mapper.OrderMapper;
+import com.cloudmall.order.messaging.OrderCreatedEvent;
 import com.cloudmall.order.service.OrderService;
 import com.cloudmall.order.vo.OrderVO;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,11 +41,17 @@ public class OrderServiceImpl implements OrderService {
     private final OrderMapper orderMapper;
     private final UserClient userClient;
     private final ProductClient productClient;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public OrderServiceImpl(OrderMapper orderMapper, UserClient userClient, ProductClient productClient) {
+    public OrderServiceImpl(
+            OrderMapper orderMapper,
+            UserClient userClient,
+            ProductClient productClient,
+            ApplicationEventPublisher eventPublisher) {
         this.orderMapper = orderMapper;
         this.userClient = userClient;
         this.productClient = productClient;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -76,6 +84,8 @@ public class OrderServiceImpl implements OrderService {
         order.setUpdateTime(now);
         // 这里只保存订单和商品快照，不调用商品写接口，也不修改库存。
         orderMapper.insert(order);
+        // 先发布本地事件，MQ 生产者会在数据库事务提交后发送，避免订单回滚时误发消息。
+        eventPublisher.publishEvent(new OrderCreatedEvent(order.getId(), order.getUserId()));
         return toOrderVO(order);
     }
 

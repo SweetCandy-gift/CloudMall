@@ -8,6 +8,7 @@ import com.cloudmall.order.dto.OrderCreateDTO;
 import com.cloudmall.order.entity.Order;
 import com.cloudmall.order.exception.OrderBusinessException;
 import com.cloudmall.order.mapper.OrderMapper;
+import com.cloudmall.order.messaging.OrderCreatedEvent;
 import com.cloudmall.order.vo.OrderVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -35,12 +37,14 @@ class OrderServiceImplTests {
     private UserClient userClient;
     @Mock
     private ProductClient productClient;
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     private OrderServiceImpl orderService;
 
     @BeforeEach
     void setUp() {
-        orderService = new OrderServiceImpl(orderMapper, userClient, productClient);
+        orderService = new OrderServiceImpl(orderMapper, userClient, productClient, eventPublisher);
     }
 
     @Test
@@ -66,6 +70,8 @@ class OrderServiceImplTests {
         verify(orderMapper).insert(org.mockito.ArgumentMatchers.<Order>argThat(order ->
                 order.getPrice().compareTo(new BigDecimal("199.00")) == 0
                         && order.getQuantity() == 2));
+        verify(eventPublisher).publishEvent(org.mockito.ArgumentMatchers.<OrderCreatedEvent>argThat(event ->
+                event.orderId().equals(10L) && event.userId().equals(3L)));
     }
 
     @Test

@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.8 商品 Redis 缓存阶段
-- **当前状态：** 用户、商品和订单服务分别管理独立 MySQL 数据库；商品详情采用 Redis Cache-Aside 缓存，订单服务通过 OpenFeign 查询用户与商品。
+- **当前版本：** v0.9 RabbitMQ 订单异步消息阶段
+- **当前状态：** 商品详情采用 Redis 缓存；订单服务通过 OpenFeign 同步查询用户与商品，订单事务提交后通过 RabbitMQ 发布并消费订单创建消息。
 
 ## 一、项目目标
 
@@ -36,6 +36,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - Lombok
 - Spring Security Crypto（BCrypt）
 - Spring Data Redis（Lettuce 客户端）
+- Spring AMQP / RabbitMQ
 - Maven 3，多模块工程
 
 父工程坐标为：`com.cloudmall:cloud-mall:1.0.0-SNAPSHOT`。
@@ -133,11 +134,11 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `order-service`
 
-当前是独立启动的 Spring Boot Web 应用，默认端口为 `8083`，启动后以 `order-service` 注册到 Nacos。该服务独占 `cloudmall_order` MySQL 数据库，使用 MyBatis-Plus 管理 `orders` 表。
+当前是独立启动的 Spring Boot Web 应用，默认端口为 `8083`，启动后以 `order-service` 注册到 Nacos。该服务独占 `cloudmall_order` MySQL 数据库，使用 MyBatis-Plus 管理 `orders` 表，并通过 RabbitMQ 发布和消费订单创建消息。
 
 当前接口：
 
-- `POST /orders`：接收用户 ID、商品 ID 和数量；通过 `UserClient`、`ProductClient` 获取用户和商品，计算总金额并保存订单。
+- `POST /orders`：通过 `UserClient`、`ProductClient` 获取用户和商品，保存订单；事务提交后发布 `ORDER_CREATED` 消息。
 - `GET /orders/{id}`：从订单库查询订单详情；不存在时返回 404。
 - `GET /remote/users/{id}`：保留 v0.4 的 Feign 通信演示入口，不属于订单业务。
 
@@ -149,10 +150,21 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - `service/OrderService`、`service/impl/OrderServiceImpl`：远程业务编排、金额计算、创建和查询。
 - `client/UserClient`、`client/ProductClient`：分别调用用户服务与商品服务。
 - `client/dto/ProductDTO`：订单服务所需的商品远程传输结构。
+- `config/RabbitMqConfig`：声明持久化 Direct Exchange、Queue、Binding 和 JSON 转换器。
+- `messaging/OrderCreatedEvent`：订单事务内发布的本地事件。
+- `messaging/OrderCreatedMessage`：包含 `orderId`、`userId`、`messageType` 的 MQ 消息模型。
+- `messaging/OrderMessagePublisher`：事务提交后向 RabbitMQ 发送消息。
+- `messaging/OrderMessageConsumer`：监听 `order.queue` 并打印消费结果。
 - `web/OrderController`、`web/OrderExceptionHandler`：HTTP 接口与异常响应。
 - `vo/OrderVO`：订单响应模型。
 
 订单创建时保存商品名称、单价和总金额快照，历史订单查询不依赖商品服务的当前数据。建表脚本位于 `order-service/src/main/resources/db/schema.sql`，数据源可通过 `ORDER_MYSQL_URL`、`ORDER_MYSQL_USERNAME`、`ORDER_MYSQL_PASSWORD` 配置。
+
+RabbitMQ 拓扑固定为 Direct Exchange `order.exchange`、持久化 Queue `order.queue`、RoutingKey `order.created`。连接可通过 `RABBITMQ_HOST`、`RABBITMQ_PORT`、`RABBITMQ_USERNAME`、`RABBITMQ_PASSWORD`、`RABBITMQ_VIRTUAL_HOST`、`RABBITMQ_CONNECTION_TIMEOUT` 配置。
+
+> 中文注释：订单系统需要消息队列，是因为通知、积分等订单后续动作不应全部阻塞创建接口。同步 Feign 调用需要当场得到用户或商品结果；异步 MQ 调用让生产者发送事件后继续，由消费者稍后独立处理。
+
+> 中文注释：v0.9 不实现分布式事务。消息在订单事务提交后发送，可以避免订单回滚时误发，但暂不保证提交后发送失败的自动补偿；可靠消息、重试和死信队列属于后续范围。
 
 > 中文注释：订单服务需要调用其他微服务，因为用户与商品数据由各自服务拥有；通过 API 协作可以避免订单服务跨库读取并依赖其他领域的表结构。
 
@@ -251,6 +263,14 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - Redis 读取、写入或反序列化失败时回退到 MySQL，缓存故障不阻断商品查询。
 - 新增缓存读写、TTL、损坏数据清理、缓存命中和未命中测试；测试不依赖真实 Redis。
 
+### v0.9：RabbitMQ 订单异步消息
+
+- `order-service` 引入 Spring AMQP 并配置 RabbitMQ 连接。
+- 声明 `order.exchange`、`order.queue` 和 `order.created` 路由绑定。
+- 订单事务提交后发送包含 `orderId`、`userId`、`messageType` 的 JSON 消息。
+- 消费者监听 `order.queue` 并打印订单创建消息消费结果。
+- 新增拓扑、生产者、消费者以及订单创建事件发布测试；测试不依赖真实 RabbitMQ。
+
 > 中文注释：Feign 将远程 HTTP 调用声明为 Java 接口，统一请求映射和 DTO 解析；配合 Nacos 与 LoadBalancer 后，调用方只关心稳定的服务名和契约，不需要管理动态实例地址。
 
 > 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
@@ -261,12 +281,13 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 mvn test
 ```
 
-最近一次 v0.8 验证结果：Maven Reactor 六个模块全部成功，共三十三个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册，三个业务服务上下文使用测试范围的 H2 内存数据源，Feign 和 Redis 缓存测试使用 Mock 客户端，因此不要求本机 Nacos、MySQL 或 Redis 在线。
+最近一次 v0.9 验证结果：Maven Reactor 六个模块全部成功，共三十五个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册和 RabbitMQ 监听容器，三个业务服务使用测试范围的 H2 数据源，Feign、Redis 与 RabbitMQ 测试使用 Mock 客户端，因此不要求外部基础设施在线。
 
 ## 五、当前未实现
 
 - Nacos 配置中心（当前只使用 Discovery，不包含 Config）。
-- 消息队列（MQ）。
+- RabbitMQ 可靠投递、发送重试、死信队列和失败补偿。
+- 分布式事务与 Seata。
 - 分布式锁。
 - 登录与 JWT 认证。
 - 秒杀业务。
@@ -322,6 +343,12 @@ mvn test
 - 已引入 Spring Data Redis 并支持通过环境变量配置连接和 TTL。
 - 已实现商品详情 Cache-Aside 查询与 Redis 故障回退。
 - 当前没有实现分布式锁、缓存预热或缓存空值，相关并发与缓存治理能力留待后续阶段。
+
+### v0.9：RabbitMQ 订单消息（已完成）
+
+- 已引入 Spring AMQP，完成订单消息 Exchange、Queue 和 RoutingKey 配置。
+- 已实现事务提交后的订单创建消息生产，以及 `order.queue` 消费日志。
+- 当前只验证异步通信基础，不执行库存扣减、支付或跨资源分布式事务。
 
 ## 新会话接手约定
 
