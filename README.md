@@ -1,6 +1,6 @@
 # CloudMall
 
-CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.4，已接入 Nacos、Gateway 和 OpenFeign 服务间通信。
+CloudMall 是一个基于 Java 17、Spring Boot 3 和 Spring Cloud 的 Maven 多模块微服务项目。当前版本为 v0.5，已接入 Nacos、Gateway、OpenFeign，并完成用户服务的 MySQL 持久化与基础用户业务。
 
 ## 为什么拆分微服务
 
@@ -21,7 +21,7 @@ Gateway 和 Nginx 的侧重点不同：Spring Cloud Gateway 工作在 Java 应�
 | 模块 | 说明 | 默认端口 |
 | --- | --- | --- |
 | `cloud-gateway` | API 统一入口，通过 Nacos 发现并路由业务服务 | 8080 |
-| `user-service` | 提供演示用户查询接口，启动后注册到 Nacos | 8081 |
+| `user-service` | 使用 MyBatis-Plus 管理独立用户库，提供用户注册与查询 | 8081 |
 | `product-service` | 商品领域服务骨架，启动后注册到 Nacos | 8082 |
 | `order-service` | 通过 OpenFeign 调用用户服务，启动后注册到 Nacos | 8083 |
 | `cloud-common` | 跨模块共享的 DTO、基础类型和工具 | 不启动 |
@@ -62,17 +62,17 @@ mvn -pl user-service spring-boot:run
 mvn -pl cloud-gateway spring-boot:run
 ```
 
-商品与订单业务接口仍未实现；当前仅有用户查询和 Feign 通信演示接口。
+商品与订单业务接口仍未实现；当前用户服务已提供注册和查询接口。
 
 ## OpenFeign 服务间调用
 
 微服务之间通常需要通过 HTTP 协作。OpenFeign 用声明式 Java 接口描述远程契约，减少重复的请求构造、地址拼接和响应解析代码。`UserClient` 只声明服务名 `user-service`，没有固定 URL；OpenFeign 通过 Spring Cloud LoadBalancer 从 Nacos 获取可用用户服务实例。
 
-v0.4 提供以下最小通信链路：
+用户查询响应继续提供 `displayName`（值与 `nickname` 相同），因此 v0.4 的 Feign 通信契约保持兼容：
 
 | 入口 | 说明 |
 | --- | --- |
-| `GET user-service:8081/users/{id}` | 返回无数据库的演示用户 DTO |
+| `GET user-service:8081/users/{id}` | 从用户库查询用户基本信息 |
 | `GET order-service:8083/remote/users/{id}` | 订单服务通过 `UserClient` 调用用户服务 |
 | `GET localhost:8080/api/user/users/{id}` | 通过 Gateway 直接访问用户查询接口 |
 | `GET localhost:8080/api/order/remote/users/{id}` | 通过 Gateway 触发订单服务的 Feign 调用链路 |
@@ -83,7 +83,44 @@ v0.4 提供以下最小通信链路：
 curl http://localhost:8080/api/order/remote/users/1
 ```
 
-返回的 `UserDTO` 包含 `id`、`username` 和 `displayName`。当前数据是根据 ID 生成的演示数据，不涉及数据库或真实用户业务。
+Feign 调用方读取的 `UserDTO` 包含 `id`、`username` 和 `displayName`；用户服务不会向调用方暴露持久化实体或密码字段。
+
+## 用户服务与 MySQL
+
+v0.5 在 `user-service` 中采用 `Entity → Mapper → Service → Controller` 分层，并使用 DTO 接收注册参数、VO 输出用户基本信息。MyBatis-Plus 负责 `sys_user` 的基础持久化操作，Lombok 用于减少实体样板代码。
+
+每个微服务独立管理自己的数据库。用户表及写入规则只属于用户服务，商品、订单等服务必须通过 API 或明确的服务契约使用用户数据，不能直接访问用户库。这样可避免共享表造成跨服务耦合，保留独立演进、发布和扩容能力。
+
+先在 MySQL 8 中执行建表脚本：
+
+```bash
+mysql -u root -p < user-service/src/main/resources/db/schema.sql
+```
+
+用户服务数据源支持环境变量：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MYSQL_URL` | `jdbc:mysql://127.0.0.1:3306/cloud_mall_user?...` | 用户库 JDBC 地址 |
+| `MYSQL_USERNAME` | `root` | MySQL 用户名 |
+| `MYSQL_PASSWORD` | `root` | MySQL 密码 |
+
+用户接口：
+
+| 方法与路径 | 说明 | 成功状态 |
+| --- | --- | --- |
+| `POST /users/register` | 检查用户名唯一性，使用 BCrypt 哈希密码后写入 `sys_user` | 201 |
+| `GET /users/{id}` | 按主键查询用户基本信息 | 200 |
+
+注册示例：
+
+```bash
+curl -X POST http://localhost:8081/users/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"password123","nickname":"Alice","phone":"13800138000"}'
+```
+
+密码不能明文保存：数据库泄露时明文会直接暴露用户凭据。注册流程只将 BCrypt 带盐单向哈希写入 `password` 字段，响应 VO 明确排除密码。用户名唯一性由业务层预检查和 `uk_sys_user_username` 数据库唯一索引共同保证。
 
 ## 构建与测试
 
@@ -91,8 +128,8 @@ curl http://localhost:8080/api/order/remote/users/1
 mvn test
 ```
 
-测试会关闭实际 Nacos 注册，因此执行 `mvn test` 时不要求 Nacos Server 在线。正常启动业务服务时注册功能默认开启。
+测试会关闭实际 Nacos 注册，并为用户服务上下文使用测试范围的 H2 内存数据源，因此执行 `mvn test` 时不要求 Nacos Server 或 MySQL 在线。正常启动用户服务时会连接配置的 MySQL 并注册到 Nacos。
 
 ## 当前阶段边界
 
-当前已实现 Nacos 服务注册发现、Gateway 服务发现路由和 OpenFeign 服务间通信。暂未实现 Nacos 配置中心、Redis、消息队列、数据库持久化、订单业务和支付业务。
+当前已实现 Nacos 服务注册发现、Gateway 服务发现路由、OpenFeign 服务间通信，以及用户注册和用户查询。暂未实现登录 JWT、Nacos 配置中心、Redis、消息队列、商品业务、订单业务和支付业务。

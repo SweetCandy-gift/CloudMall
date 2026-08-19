@@ -1,6 +1,12 @@
 spring:
   application:
     name: user-service
+  datasource:
+    # 用户服务独占用户库，其他微服务只能通过 API 使用用户数据，避免跨库耦合业务实现。
+    url: ${MYSQL_URL:jdbc:mysql://127.0.0.1:3306/cloud_mall_user?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
   cloud:
     nacos:
       discovery:
@@ -8,6 +14,10 @@ spring:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
         namespace: ${NACOS_NAMESPACE:}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
 
 server:
   port: 8081

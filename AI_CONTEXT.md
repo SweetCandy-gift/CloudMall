@@ -6,8 +6,8 @@
 
 - **项目名称：** CloudMall
 - **项目定位：** 基于 Spring Cloud 的微服务商城系统 Demo
-- **当前版本：** v0.4 OpenFeign 服务间通信阶段
-- **当前状态：** 网关和三个业务服务会自动注册到 Nacos；Gateway 已实现服务发现路由；订单服务可通过 OpenFeign 和 Nacos 调用用户查询接口。
+- **当前版本：** v0.5 用户服务业务化阶段
+- **当前状态：** Nacos、Gateway 和 OpenFeign 链路保持可用；用户服务已接入独立 MySQL 数据库，并实现用户注册与按 ID 查询。
 
 ## 一、项目目标
 
@@ -31,11 +31,15 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - Nacos Discovery
 - Spring Cloud OpenFeign
 - Spring Cloud LoadBalancer
+- MySQL 8 / MySQL Connector/J
+- MyBatis-Plus 3.5.9
+- Lombok
+- Spring Security Crypto（BCrypt）
 - Maven 3，多模块工程
 
 父工程坐标为：`com.cloudmall:cloud-mall:1.0.0-SNAPSHOT`。
 
-根目录 `pom.xml` 统一管理 Java 版本、Spring Boot BOM、Spring Cloud BOM、Spring Cloud Alibaba BOM 和 Maven 插件版本。`.mvn/maven.config` 将 Maven 本地依赖缓存放在项目的 `.mvn/repository` 中，以适配当前开发环境；该缓存目录已加入 `.gitignore`。
+根目录 `pom.xml` 统一管理 Java 版本、Spring Boot BOM、Spring Cloud BOM、Spring Cloud Alibaba BOM、MyBatis-Plus 版本和 Maven 插件版本。`.mvn/maven.config` 将 Maven 本地依赖缓存放在项目的 `.mvn/repository` 中，以适配当前开发环境；该缓存目录已加入 `.gitignore`。
 
 ## 三、当前模块
 
@@ -61,7 +65,27 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 
 ### `user-service`
 
-当前是独立启动的 Spring Boot Web 应用，默认端口为 `8081`，启动后以 `user-service` 注册到 Nacos。已提供 `GET /users/{id}`，返回无数据库的演示 `UserDTO`。
+当前是独立启动的 Spring Boot Web 应用，默认端口为 `8081`，启动后以 `user-service` 注册到 Nacos。该服务独占 `cloud_mall_user` MySQL 数据库，使用 MyBatis-Plus 管理 `sys_user` 表。
+
+当前接口：
+
+- `POST /users/register`：校验注册参数与用户名唯一性，使用 BCrypt 哈希密码，返回不含密码的用户 VO。
+- `GET /users/{id}`：从数据库按主键查询用户基本信息；不存在时返回 404。
+
+当前分层：
+
+- `dto/UserRegisterDTO`：注册请求参数及 Bean Validation 规则。
+- `entity/SysUser`：仅供用户服务内部持久化使用。
+- `mapper/UserMapper`：MyBatis-Plus `BaseMapper`。
+- `service/UserService`、`service/impl/UserServiceImpl`：注册和查询业务规则。
+- `web/UserController`、`web/UserExceptionHandler`：HTTP 接口与异常响应。
+- `vo/UserVO`：对外用户基本信息，明确排除密码；`displayName` 映射昵称以兼容公共 `UserDTO`。
+
+用户名唯一性由业务层预检查与数据库唯一索引 `uk_sys_user_username` 共同保证。建库建表脚本位于 `user-service/src/main/resources/db/schema.sql`。数据源可通过 `MYSQL_URL`、`MYSQL_USERNAME`、`MYSQL_PASSWORD` 配置。
+
+> 中文注释：密码不能明文保存。数据库一旦泄露，明文密码会立即暴露用户凭据；BCrypt 通过随机盐和自适应计算成本生成不可逆哈希，数据库只保存哈希，接口也绝不返回密码。
+
+> 中文注释：每个微服务应独立管理自己的数据库。用户表结构和写入规则只由用户服务维护，其他服务通过 API 使用用户能力，从而避免共享表造成强耦合，并保证服务可以独立演进和发布。
 
 未来职责：
 
@@ -117,7 +141,7 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - 三个业务服务启用服务注册发现，启动后自动注册到 Nacos。
 - 支持通过 `NACOS_SERVER_ADDR`、`NACOS_GROUP`、`NACOS_NAMESPACE` 环境变量覆盖默认注册配置。
 - 测试环境关闭实际注册，并验证各服务名称及默认 Nacos 地址配置。
-- 服务发现基础能力已就绪，但当前没有任何跨服务调用。
+- v0.2 阶段只完成服务发现基础能力，当时尚无跨服务调用。
 
 ### v0.3：Gateway 网关
 
@@ -136,6 +160,17 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 - 新增 `GET /remote/users/{id}` 通信演示入口，委托 `UserClient` 查询用户，不包含订单业务。
 - 新增用户接口测试、Feign 客户端装配测试和远程调用委托测试。
 
+### v0.5：用户服务业务化
+
+- `user-service` 引入 MyBatis-Plus Spring Boot 3 Starter、MySQL Driver、Lombok 和 Spring Security Crypto。
+- 新增 `sys_user` 建库建表脚本，包含用户字段、主键和用户名唯一索引。
+- 建立 Entity、Mapper、Service、Controller、DTO、VO 分层结构。
+- 实现 `POST /users/register`，包含参数校验、用户名唯一检查和 BCrypt 密码哈希。
+- 实现基于 MySQL 的 `GET /users/{id}`，替换 v0.4 的演示数据。
+- 统一处理参数错误、用户名冲突和用户不存在响应。
+- 保留 `displayName` 输出字段，兼容订单服务现有 OpenFeign `UserDTO` 契约。
+- 新增 Service 业务测试、Controller 接口测试；上下文测试使用仅限测试的 H2 内存数据源，不依赖本机 MySQL。
+
 > 中文注释：Feign 将远程 HTTP 调用声明为 Java 接口，统一请求映射和 DTO 解析；配合 Nacos 与 LoadBalancer 后，调用方只关心稳定的服务名和契约，不需要管理动态实例地址。
 
 > 中文注释：服务实例地址会随部署、重启和扩容变化。注册中心集中维护实例地址与健康状态，使其他组件未来可以通过稳定的服务名发现可用实例，而不必维护容易失效的固定 IP。
@@ -146,16 +181,18 @@ CloudMall 用于演示商城系统从项目骨架逐步演进为 Spring Cloud �
 mvn test
 ```
 
-最近一次 v0.4 验证结果：Maven Reactor 六个模块全部成功，六个测试通过，失败和错误均为 0（2026-08-20）。
+最近一次 v0.5 验证结果：Maven Reactor 六个模块全部成功，共十二个测试通过，失败和错误均为 0（2026-08-20）。测试关闭实际 Nacos 注册，用户服务上下文使用测试范围的 H2 内存数据源，因此不要求本机 Nacos 或 MySQL 在线。
 
 ## 五、当前未实现
 
 - Nacos 配置中心（当前只使用 Discovery，不包含 Config）。
-- 数据库、数据源、表结构和 ORM。
 - Redis 缓存。
 - 消息队列（MQ）。
-- 订单业务与支付业务。
-- 商品业务接口与正式用户业务逻辑。
+- 登录与 JWT 认证。
+- 商品业务。
+- 订单业务。
+- 支付业务。
+- 自动化数据库迁移工具（当前建表脚本需手动执行）。
 
 > 中文注释：以上内容是有意保留的后续阶段范围，不是遗漏。在对应版本任务开始前，不应提前添加相关依赖、配置或占位业务接口。
 
@@ -172,22 +209,28 @@ mvn test
 
 - 已配置 Gateway 基于服务名的三条路由规则。
 - 已验证路由定义、路径匹配、前缀移除和 Nacos 配置加载。
-- 下游业务接口尚未实现，因此未进行真实业务请求验证。
+- v0.3 阶段下游业务接口尚未实现，因此当时未进行真实业务请求验证。
 - 认证、限流等高级能力仍保留到后续阶段。
 
 ### v0.4：OpenFeign（已完成）
 
 - 已添加公共用户 DTO 和用户查询演示接口。
 - 已由订单服务通过 OpenFeign、LoadBalancer 和 Nacos 调用用户服务。
-- 当前没有数据库和订单业务，仅验证服务间通信链路。
+- v0.4 阶段尚未接入数据库和订单业务，仅验证服务间通信链路。
 
-### v0.5：商品服务
+### v0.5：用户服务（已完成）
+
+- 已接入 MySQL、MyBatis-Plus、MySQL Driver 和 Lombok。
+- 已实现用户注册、用户名唯一校验、BCrypt 密码存储和用户查询。
+- 已建立用户服务独立数据库及规范分层。
+
+### v0.6：商品服务
 
 - 设计商品领域模型和接口契约。
 - 实现商品管理与查询的最小业务闭环。
 - 根据明确需求再规划库存能力。
 
-### v0.6：订单服务
+### v0.7：订单服务
 
 - 设计订单领域模型、状态和接口契约。
 - 实现创建与查询订单的最小业务闭环。
